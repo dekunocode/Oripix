@@ -1,0 +1,13 @@
+[package]
+name = "oripix-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "oripix_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+oripix-core = { path = "../oripix-core" }

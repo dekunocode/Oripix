@@ -1,0 +1,21 @@
+# .NET
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.Cache
+TestResults/
+
+# Rust
+native/target/
+native/**/*.rs.bk
+
+# Build & Release artifacts
+artifacts/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

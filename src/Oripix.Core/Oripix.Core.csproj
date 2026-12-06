@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RustTarget>x86_64-pc-windows-msvc</RustTarget>
+    <RustProfile Condition="'$(Configuration)' == 'Release'">release</RustProfile>
+    <RustProfile Condition="'$(Configuration)' != 'Release'">debug</RustProfile>
+    <RustCargoReleaseFlag Condition="'$(Configuration)' == 'Release'">--release</RustCargoReleaseFlag>
+    <RustDllPath>$(MSBuildProjectDirectory)\..\..\native\target\$(RustTarget)\$(RustProfile)\oripix_core.dll</RustDllPath>
+    <CargoExe Condition="Exists('$(USERPROFILE)\.cargo\bin\cargo.exe')">$(USERPROFILE)\.cargo\bin\cargo.exe</CargoExe>
+    <CargoExe Condition="'$(CargoExe)' == ''">cargo</CargoExe>
+  </PropertyGroup>
+
+  <Target Name="BuildRustCore" BeforeTargets="AssignTargetPaths" Condition="'$(SkipRustBuild)' != 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Message Importance="high" Text="Building Rust native engine ($(RustProfile))..." />
+    <Exec Command="&quot;$(CargoExe)&quot; build --manifest-path &quot;$(MSBuildProjectDirectory)\..\..\native\Cargo.toml&quot; --package oripix-ffi --target $(RustTarget) $(RustCargoReleaseFlag)" />
+  </Target>
+
+  <ItemGroup>
+    <Content Include="$(RustDllPath)">
+      <Link>oripix_core.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>false</ExcludeFromSingleFile>
+      <Visible>false</Visible>
+    </Content>
+  </ItemGroup>
+
+</Project>

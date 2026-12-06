@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Oripix.Core/Oripix.Core.csproj" />
+  <Project Path="Oripix.App/Oripix.App.csproj" />
+  <Project Path="../tests/Oripix.Core.Tests/Oripix.Core.Tests.csproj" />
+</Solution>

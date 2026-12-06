@@ -1,0 +1,16 @@
+[package]
+name = "oripix-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+png = "0.18"
+quantizr = "1.4"
+oxipng = { version = "10", default-features = false, features = ["zopfli"] }
+mozjpeg = { version = "0.10", default-features = false }
+webp = { version = "0.3", default-features = false }
+tiff = "0.11"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif"] }
+fast-ssim2 = { version = "0.9", default-features = false }
