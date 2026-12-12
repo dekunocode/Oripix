@@ -23,9 +23,9 @@ A fast, lightweight desktop image compressor and converter for Windows featuring
 - **Live Before / After Comparison Preview**  
   Inspect compression results interactively with **Split Compare**, **Side-by-Side**, and **Diff Heatmap** (`Changed %` & `Max Δ`), synced zoom/pan, hold-`Space` flicker compare, and `Ctrl+C` compressed image copy.
 - **Auto Best Format & WebP Suggestion**  
-  Choose **Auto-Select Smallest Format** (or the **Max Savings** preset) to automatically pick the smallest format among PNG / JPEG / WebP at the same perceptual quality target. Large PNG previews also offer a non-intrusive chip estimating extra savings from WebP conversion.
-- **Real-Time Japanese / English UI Switcher**  
-  Switch between `Auto`, `日本語`, and `English` instantly from the **Settings** menu without restarting.
+  Choose **Auto Best Format** (or the **Smallest Size** preset) to automatically pick the smallest format among PNG / JPEG / WebP at the same perceptual quality target. Large PNG previews also offer a non-intrusive chip estimating extra savings from WebP conversion.
+- **Real-Time 6-Language UI Switcher**  
+  Switch instantly without restarting between `Auto`, `日本語`, `English`, `简体中文`, `繁體中文`, `ไทย`, and `Español` from the **Settings** menu.
 - **100% Offline, Single Portable `.exe`, Permissive Licenses Only**  
   Your images never leave your PC. Distributed as a ~49 MB single portable `.exe` with .NET 10 and the native Rust engine bundled—no installer, no .NET runtime setup, and no VC++ Redistributable required. Every dependency uses a permissive license (MIT / Apache-2.0 / BSD / Zlib / IJG); **zero GPL/LGPL/AGPL/MPL crates**.
 
@@ -46,10 +46,10 @@ Screenshot of **Simple** mode with the 7 scenario cards, live **Split Compare**,
 | **Smart Auto** | ON (Target 83) | General-purpose perceptual optimization across JPEG / PNG / WebP while preserving color profiles (`iCCP`/`sRGB`). |
 | **Social & Chat** | ON (Target 80) | Fast sharing on X, Instagram, Slack, or Discord; **strips EXIF / GPS and personal metadata**. |
 | **Web & Blog** | ON (Target 76) | Automatically **converts to WebP** to shrink web payloads and improve page load speed. |
-| **UI & Screenshot** | ON (Target 86) | Stronger text/UI edge protection to keep screenshots, diagrams, and crisp typography sharp. |
-| **Photo Archive** | ON (Target 90) | Near-lossless visual quality while keeping **all EXIF and color profiles**. |
+| **UI & Screenshots** | ON (Target 88) | Stronger text/UI edge protection to keep screenshots, diagrams, and crisp typography sharp. |
+| **Photo Archive** | ON (Target 89) | Near-lossless visual quality while keeping **all EXIF and color profiles**. |
 | **Print & Scan** | OFF (Lossless) | Zero-loss optimization (PNG / TIFF Deflate) with full metadata preserved. |
-| **Max Savings** | ON (Target 74) | Compares formats including WebP and picks the smallest output at the perceptual quality target. |
+| **Smallest Size** | ON (Target 74) | Compares formats including WebP and picks the smallest output at the perceptual quality target. |
 
 ---
 

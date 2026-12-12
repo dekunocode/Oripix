@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Avalonia;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
@@ -76,23 +78,27 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private string? _lastBatchOpenTarget;
     private long _previewSequence;
     private bool _disposed;
+    private Func<string>? _statusMessageFactory;
+    private uint? _nativeAbiVersion;
+    private string? _nativeAbiError;
 
     public ObservableCollection<QueueItemViewModel> Items { get; } = [];
     public ObservableCollection<QueueItemViewModel> FilteredItems { get; } = [];
 
     public AppStrings Loc => AppStrings.Current;
 
-    public IReadOnlyList<string> LanguageOptions { get; } =
-    [
-        "自動 (Auto)",
-        "日本語",
-        "English",
-    ];
+    public FontFamily CurrentFontFamily => FontFamily.Parse(AppStrings.Current.FontFamilyName);
+
+    public IReadOnlyList<LanguageOption> LanguageOptions { get; private set; } = AppStrings.Current.BuildLanguageOptions();
 
     public IReadOnlyList<CompressionPresetDefinition> Presets => CompressionPresetDefinition.All;
 
     public IReadOnlyList<PresetCardViewModel> PresetCards { get; } =
         CompressionPresetDefinition.Selectable.Select(d => new PresetCardViewModel(d)).ToList();
+
+    public PresetCardViewModel HeroPresetCard => PresetCards[0];
+
+    public IReadOnlyList<PresetCardViewModel> SecondaryPresetCards { get; }
 
     public IReadOnlyList<ParallelismOption> ParallelismOptions { get; private set; } = BuildParallelismOptions();
 
@@ -116,7 +122,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private QueueItemViewModel? _selectedItem;
 
     [ObservableProperty]
-    private int _selectedLanguageIndex;
+    private LanguageOption _selectedLanguage;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsCustomPreset))]
@@ -164,6 +170,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private double _ditheringPercent = CompressionPresetDefinition.SmartAuto.DitheringLevel * 100.0;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OptimizationLevelLabel))]
     private double _optimizationLevel = CompressionPresetDefinition.SmartAuto.OptimizationLevel;
 
     [ObservableProperty]
@@ -229,11 +236,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<string> FilterLabels { get; private set; } =
     [
-        "すべて",
-        "待機・処理中",
-        "圧縮完了",
-        "元を維持",
-        "エラー・中断",
+        AppStrings.Current.Get("queue.filter.all"),
+        AppStrings.Current.Get("queue.filter.pending"),
+        AppStrings.Current.Get("queue.filter.done"),
+        AppStrings.Current.Get("queue.filter.fallback"),
+        AppStrings.Current.Get("queue.filter.error"),
     ];
 
     [ObservableProperty]
@@ -254,9 +261,14 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _previewSuggestionText = string.Empty;
 
+    private const int ClearAllConfirmThreshold = 10;
+
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(StartCompressionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RecompressAllCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RecompressItemCommand))]
     [NotifyCanExecuteChangedFor(nameof(CancelCompressionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearCompletedCommand))]
     [NotifyCanExecuteChangedFor(nameof(ClearAllCommand))]
     private bool _isRunning;
 
@@ -283,6 +295,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PreviewViewMode))]
     [NotifyPropertyChangedFor(nameof(IsDiffMode))]
+    [NotifyPropertyChangedFor(nameof(HasPreviewSecondaryMeta))]
     private int _selectedPreviewViewModeIndex;
 
     [ObservableProperty]
@@ -316,25 +329,49 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private string _previewStatusText = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPreviewSecondaryMeta))]
+    private string _previewDetailText = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPreviewSecondaryMeta))]
     private string _previewDecisionText = string.Empty;
 
     [ObservableProperty]
     private string _previewQualityBadgeText = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPreviewSecondaryMeta))]
     private string _previewDiffText = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PreviewZoomLabel))]
+    [NotifyPropertyChangedFor(nameof(IsZoomFitActive))]
+    [NotifyPropertyChangedFor(nameof(IsZoom100Active))]
+    [NotifyPropertyChangedFor(nameof(IsZoom200Active))]
+    [NotifyPropertyChangedFor(nameof(IsZoom400Active))]
+    [NotifyPropertyChangedFor(nameof(IsCustomZoomVisible))]
     private double _previewZoomFactor = 1.0;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PreviewZoomLabel))]
+    [NotifyPropertyChangedFor(nameof(IsZoomFitActive))]
+    [NotifyPropertyChangedFor(nameof(IsZoom100Active))]
+    [NotifyPropertyChangedFor(nameof(IsZoom200Active))]
+    [NotifyPropertyChangedFor(nameof(IsZoom400Active))]
+    [NotifyPropertyChangedFor(nameof(IsCustomZoomVisible))]
     private bool _previewIsFitToView = true;
 
     public bool HasItems => Items.Count > 0;
     public bool IsEmpty => Items.Count == 0;
+    public bool HasCompletedItems => Items.Any(i => i.IsCompleted);
     public bool IsPreviewVisible => IsPreviewOpen && HasItems;
+
+    // Persisted window & splitter state (populated/applied by MainWindow)
+    public double? SavedWindowWidth { get; set; }
+    public double? SavedWindowHeight { get; set; }
+    public bool SavedWindowMaximized { get; set; }
+    public double SavedRightPanelWidth { get; set; } = AppSettingsService.DefaultRightPanelWidth;
+    public double SavedPreviewSplitRatio { get; set; } = AppSettingsService.DefaultPreviewSplitRatio;
     public bool IsSimpleMode => !IsAdvancedMode;
     public bool IsManualLossyEditable => !SmartEnabled;
     public bool IsCustomPreset => SelectedPreset.Kind == PresetKind.Custom;
@@ -342,20 +379,36 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     public bool IsTierNearLossless => TargetSsim2 >= 87.0;
     public bool IsTierRecommended => TargetSsim2 is >= 79.0 and < 87.0;
     public bool IsTierCompact => TargetSsim2 < 79.0;
-    public string TargetSsim2Label =>
-        $"{TargetSsim2:0} ({(TargetSsim2 >= 88.0 ? Loc.T("ほぼ無劣化", "Near Lossless") : TargetSsim2 >= 80.0 ? Loc.T("高画質バランス", "High Quality") : Loc.T("軽量", "Compact"))})";
-    public string TargetSsim2ShortLabel => Loc.T($"目標 {TargetSsim2:0}", $"Target {TargetSsim2:0}");
-    public string MaxColorsLabel => Loc.T($"{MaxColors:0} 色", $"{MaxColors:0} colors");
+    public string TargetSsim2Label => Loc.Format(
+        "panel.target_label_format",
+        TargetSsim2,
+        TargetSsim2 >= 88.0
+            ? Loc.Get("quality.tier_near_lossless")
+            : TargetSsim2 >= 80.0
+                ? Loc.Get("quality.tier_high")
+                : Loc.Get("quality.tier_compact"));
+    public string TargetSsim2ShortLabel => Loc.Format("panel.target_short", TargetSsim2);
+    public string MaxColorsLabel => Loc.Format("format.max_colors_value", MaxColors);
+    public string OptimizationLevelLabel => Loc.Format("format.oxipng_level_value", (int)Math.Round(OptimizationLevel));
     public string SmartModeHintText => SmartEnabled
-        ? Loc.T("自動最適化 ON：視覚品質 (SSIMULACRA2) に基づき品質・色数を自動調整します", "Auto-Optimization ON: Automatically tunes quality & colors via SSIMULACRA2.")
-        : Loc.T("自動最適化 OFF：下の品質・色数パラメータをそのまま適用します", "Auto-Optimization OFF: Uses manual quality & color sliders below.");
+        ? Loc.Get("panel.smart_hint_on")
+        : Loc.Get("panel.smart_hint_off");
     public bool IsSameFolderMode => SelectedOutputModeIndex == (int)OutputMode.SameFolderWithSuffix;
     public bool IsOutputFolderMode => SelectedOutputModeIndex == (int)OutputMode.OutputFolder;
     public bool IsOverwriteMode => SelectedOutputModeIndex == (int)OutputMode.OverwriteOriginal;
     public CompareViewMode PreviewViewMode => (CompareViewMode)Math.Clamp(SelectedPreviewViewModeIndex, 0, 2);
     public PreviewBackdropMode PreviewBackdrop => (PreviewBackdropMode)Math.Clamp(SelectedPreviewBackdropIndex, 0, 3);
     public bool IsDiffMode => PreviewViewMode == CompareViewMode.Diff;
-    public string PreviewZoomLabel => PreviewIsFitToView ? "Fit" : $"{PreviewZoomFactor * 100.0:0}%";
+    public bool HasPreviewSecondaryMeta =>
+        !string.IsNullOrEmpty(PreviewDetailText)
+        || !string.IsNullOrEmpty(PreviewDecisionText)
+        || (IsDiffMode && !string.IsNullOrEmpty(PreviewDiffText));
+    public bool IsZoomFitActive => PreviewIsFitToView;
+    public bool IsZoom100Active => !PreviewIsFitToView && Math.Abs(PreviewZoomFactor - 1.0) < 0.01;
+    public bool IsZoom200Active => !PreviewIsFitToView && Math.Abs(PreviewZoomFactor - 2.0) < 0.01;
+    public bool IsZoom400Active => !PreviewIsFitToView && Math.Abs(PreviewZoomFactor - 4.0) < 0.01;
+    public bool IsCustomZoomVisible => !IsZoomFitActive && !IsZoom100Active && !IsZoom200Active && !IsZoom400Active;
+    public string PreviewZoomLabel => PreviewIsFitToView ? Loc.ZoomFitButton : $"{PreviewZoomFactor * 100.0:0}%";
 
     public MainWindowViewModel()
         : this(null, null, null, null)
@@ -372,12 +425,27 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _batchService = batchService ?? new BatchCompressionService();
         _dispatchToUi = dispatchToUi ?? (action => Dispatcher.UIThread.Post(action));
         _settingsPath = settingsPath;
+        SecondaryPresetCards = PresetCards.Skip(1).ToList();
         _selectedParallelism = ParallelismOptions[0];
+        _selectedLanguage = LanguageOptions[0];
 
         AppStrings.Current.LanguageChanged += OnLanguageChanged;
         LoadSettings();
         _isInitializing = false;
         RefreshEngineBadge();
+
+        if (_platform is not null)
+        {
+            _ = Task.Run(() => TempFileCleanupService.CleanupDefaultTempFiles(
+                clipboardMaxAge: TimeSpan.FromHours(12),
+                clipboardOutMaxAge: TimeSpan.FromHours(12)));
+        }
+    }
+
+    private void SetStatus(Func<string> factory)
+    {
+        _statusMessageFactory = factory;
+        StatusMessage = factory();
     }
 
     private static IReadOnlyList<string> BuildTextGuardLabels()
@@ -385,9 +453,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         AppStrings loc = AppStrings.Current;
         return
         [
-            loc.T("自動判定（UI/文字を保護）", "Auto (Protect UI & Text)"),
-            loc.T("常に強く保護（文字・スクショ向け）", "Always Protect (Screenshots/Text)"),
-            loc.T("オフ（写真・容量優先）", "Off (Photos / Smallest Size)"),
+            loc.Get("option.text_guard.auto"),
+            loc.Get("option.text_guard.force_on"),
+            loc.Get("option.text_guard.off"),
         ];
     }
 
@@ -396,12 +464,12 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         AppStrings loc = AppStrings.Current;
         return
         [
-            loc.T("元の形式のまま（自動）", "Keep Original Format (Auto)"),
-            loc.T("PNG に変換 (.png)", "Convert to PNG (.png)"),
-            loc.T("JPEG に変換 (.jpg)", "Convert to JPEG (.jpg)"),
-            loc.T("WebP に変換 (.webp)", "Convert to WebP (.webp)"),
-            loc.T("TIFF に変換 (.tif)", "Convert to TIFF (.tif)"),
-            loc.T("最小形式を自動選択（WebP / JPG / PNG）", "Auto Best Format (WebP / JPG / PNG)"),
+            loc.Get("option.output_format.auto"),
+            loc.Get("option.output_format.png"),
+            loc.Get("option.output_format.jpeg"),
+            loc.Get("option.output_format.webp"),
+            loc.Get("option.output_format.tiff"),
+            loc.Get("option.output_format.best_auto"),
         ];
     }
 
@@ -410,9 +478,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         AppStrings loc = AppStrings.Current;
         return
         [
-            loc.T("4:2:0（最小・Web標準）", "4:2:0 (Smallest / Web Standard)"),
-            loc.T("4:2:2（バランス）", "4:2:2 (Balanced)"),
-            loc.T("4:4:4（色劣化なし）", "4:4:4 (Best Color Precision)"),
+            loc.Get("option.jpeg_subsampling.420"),
+            loc.Get("option.jpeg_subsampling.422"),
+            loc.Get("option.jpeg_subsampling.444"),
         ];
     }
 
@@ -421,10 +489,10 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         AppStrings loc = AppStrings.Current;
         return
         [
-            loc.T("Deflate（高圧縮・標準）", "Deflate (High Compression)"),
-            loc.T("LZW（汎用互換）", "LZW (Wide Compatibility)"),
-            loc.T("PackBits（軽量RLE）", "PackBits (Fast RLE)"),
-            loc.T("無圧縮（最高速）", "Uncompressed (Fastest)"),
+            loc.Get("option.tiff_compression.deflate"),
+            loc.Get("option.tiff_compression.lzw"),
+            loc.Get("option.tiff_compression.packbits"),
+            loc.Get("option.tiff_compression.none"),
         ];
     }
 
@@ -433,9 +501,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         AppStrings loc = AppStrings.Current;
         return
         [
-            loc.T("色空間のみ保持（ICC / sRGB 推奨）", "Keep Color Profile Only (ICC / sRGB)"),
-            loc.T("すべて削除（最小サイズ）", "Strip All Metadata (Smallest)"),
-            loc.T("安全なメタデータをすべて保持（ICC + EXIF + DPI）", "Keep Safe Metadata (ICC + EXIF + DPI)"),
+            loc.Get("option.metadata.color_only"),
+            loc.Get("option.metadata.strip_all"),
+            loc.Get("option.metadata.keep_safe"),
         ];
     }
 
@@ -444,9 +512,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         AppStrings loc = AppStrings.Current;
         return
         [
-            loc.T("同じフォルダ（接尾辞付き）", "Same Folder (With Suffix)"),
-            loc.T("指定フォルダ（階層維持可）", "Custom Folder (Keep Structure)"),
-            loc.T("元のファイルを上書き（ごみ箱退避付）", "Overwrite Original (Recycle Bin Backup)"),
+            loc.Get("option.output_mode.same_folder"),
+            loc.Get("option.output_mode.custom_folder"),
+            loc.Get("option.output_mode.overwrite"),
         ];
     }
 
@@ -455,9 +523,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         AppStrings loc = AppStrings.Current;
         return
         [
-            loc.T("スプリット比較", "Split View"),
-            loc.T("並べて比較", "Side by Side"),
-            loc.T("差分ヒートマップ", "Diff Heatmap"),
+            loc.Get("preview.mode.split"),
+            loc.Get("preview.mode.side_by_side"),
+            loc.Get("preview.mode.diff"),
         ];
     }
 
@@ -466,10 +534,10 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         AppStrings loc = AppStrings.Current;
         return
         [
-            loc.T("背景: 市松模様", "Backdrop: Checkerboard"),
-            loc.T("背景: 白", "Backdrop: White"),
-            loc.T("背景: 黒", "Backdrop: Black"),
-            loc.T("背景: 透過チェック緑", "Backdrop: Chroma Green"),
+            loc.Get("preview.backdrop.checkerboard"),
+            loc.Get("preview.backdrop.white"),
+            loc.Get("preview.backdrop.black"),
+            loc.Get("preview.backdrop.chroma_green"),
         ];
     }
 
@@ -480,28 +548,29 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         int cpu = Environment.ProcessorCount;
         var list = new List<ParallelismOption>
         {
-            new(loc.T($"自動 ({auto} スレッド)", $"Auto ({auto} threads)"), 0),
-            new(loc.T("1 スレッド（省負荷）", "1 thread (Low Load)"), 1),
+            new(loc.Format("option.parallelism.auto", auto), 0),
+            new(loc.Get("option.parallelism.single"), 1),
         };
 
         foreach (int n in new[] { 2, 4, 8 })
         {
             if (n <= cpu && n != auto)
             {
-                list.Add(new(loc.T($"{n} スレッド", $"{n} threads"), n));
+                list.Add(new(loc.Format("option.parallelism.threads", n), n));
             }
         }
 
         if (cpu > 1)
         {
-            list.Add(new(loc.T($"最大 ({cpu} スレッド)", $"Max ({cpu} threads)"), cpu));
+            list.Add(new(loc.Format("option.parallelism.max", cpu), cpu));
         }
 
         return list;
     }
 
-    private void RebuildLocalizedLists(int parallelismDegree)
+    private void RebuildLocalizedLists(int parallelismDegree, AppLanguage preferredLanguage)
     {
+        LanguageOptions = AppStrings.Current.BuildLanguageOptions();
         TextGuardLabels = BuildTextGuardLabels();
         OutputFormatLabels = BuildOutputFormatLabels();
         JpegSubsamplingLabels = BuildJpegSubsamplingLabels();
@@ -512,6 +581,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         PreviewBackdropLabels = BuildPreviewBackdropLabels();
         ParallelismOptions = BuildParallelismOptions();
 
+        OnPropertyChanged(nameof(LanguageOptions));
         OnPropertyChanged(nameof(TextGuardLabels));
         OnPropertyChanged(nameof(OutputFormatLabels));
         OnPropertyChanged(nameof(JpegSubsamplingLabels));
@@ -522,6 +592,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(PreviewBackdropLabels));
         OnPropertyChanged(nameof(ParallelismOptions));
 
+        SelectedLanguage = LanguageOptions.FirstOrDefault(l => l.Language == preferredLanguage)
+            ?? LanguageOptions[0];
         SelectedParallelism = ParallelismOptions.FirstOrDefault(p => p.Degree == parallelismDegree)
             ?? ParallelismOptions[0];
     }
@@ -537,11 +609,12 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         int savedPreviewMode = SelectedPreviewViewModeIndex;
         int savedPreviewBackdrop = SelectedPreviewBackdropIndex;
         int savedDegree = SelectedParallelism.Degree;
+        AppLanguage savedLanguage = AppStrings.Current.Preference;
 
         _refreshingLocalization = true;
         try
         {
-            RebuildLocalizedLists(savedDegree);
+            RebuildLocalizedLists(savedDegree, savedLanguage);
 
             SelectedTextGuardIndex = savedTextGuard;
             SelectedOutputFormatIndex = savedOutFmt;
@@ -572,15 +645,20 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         PresetDescription = SelectedPreset.Description;
+        OnPropertyChanged(nameof(CurrentFontFamily));
         OnPropertyChanged(nameof(SelectedPreset));
         OnPropertyChanged(nameof(SelectedPresetDisplayName));
         OnPropertyChanged(nameof(TargetSsim2Label));
         OnPropertyChanged(nameof(TargetSsim2ShortLabel));
         OnPropertyChanged(nameof(MaxColorsLabel));
+        OnPropertyChanged(nameof(OptimizationLevelLabel));
         OnPropertyChanged(nameof(SmartModeHintText));
+        OnPropertyChanged(nameof(PreviewZoomLabel));
 
         UpdateFilterCounts();
         UpdateSummary();
+        UpdateEngineBadgeText();
+
         if (IsBatchSummaryVisible && _lastBatchStats.HasValue)
         {
             RefreshBatchSummaryLocalization();
@@ -591,27 +669,18 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             item.RefreshLocalization();
         }
 
-        if (!IsRunning && _lastBatchStats is { } st)
+        if (_statusMessageFactory is not null)
         {
-            StatusMessage = Loc.T(
-                $"完了: {st.CompletedCount} / {st.TotalCount} 件を処理しました。",
-                $"Done: processed {st.CompletedCount} / {st.TotalCount} item(s).");
-        }
-        else if (!IsRunning && Items.Count == 0)
-        {
-            StatusMessage = Loc.T(
-                "準備完了（PNG / JPEG / WebP / TIFF / BMP / GIF をドロップ、または Ctrl+V）",
-                "Ready (Drop PNG / JPEG / WebP / TIFF / BMP / GIF, or press Ctrl+V)");
+            StatusMessage = _statusMessageFactory();
         }
 
         if (SelectedItem is null)
         {
-            PreviewBeforeLabel = Loc.T("元画像", "Original");
-            PreviewAfterLabel = Loc.T("圧縮後", "Compressed");
-            PreviewComputingText = Loc.T("プレビュー計算中...", "Computing preview...");
-            PreviewStatusText = Loc.T(
-                "画像を選択するとリアルタイムに圧縮プレビューを計算します",
-                "Select an image for live compression preview");
+            PreviewBeforeLabel = Loc.Get("preview.before_default");
+            PreviewAfterLabel = Loc.Get("preview.after_default");
+            PreviewComputingText = Loc.Get("preview.computing");
+            PreviewStatusText = Loc.Get("preview.select_prompt");
+            PreviewDetailText = string.Empty;
         }
         else if (IsPreviewOpen && !_isInitializing)
         {
@@ -626,9 +695,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _refreshingLocalization = true;
         try
         {
-            SelectedLanguageIndex = (int)s.Language;
             AppStrings.Current.SetLanguage(s.Language);
-            RebuildLocalizedLists(s.ParallelismDegree);
+            RebuildLocalizedLists(s.ParallelismDegree, AppStrings.Current.Preference);
 
             SelectedPreset = Presets.FirstOrDefault(p => p.Kind == s.Preset) ?? CompressionPresetDefinition.SmartAuto;
             PresetDescription = SelectedPreset.Description;
@@ -661,18 +729,21 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             IsPreviewOpen = s.IsPreviewOpen;
             SelectedPreviewViewModeIndex = Math.Clamp(s.PreviewViewModeIndex, 0, 2);
             SelectedPreviewBackdropIndex = Math.Clamp(s.PreviewBackdropIndex, 0, 3);
+            SavedWindowWidth = s.WindowWidth;
+            SavedWindowHeight = s.WindowHeight;
+            SavedWindowMaximized = s.WindowMaximized;
+            SavedRightPanelWidth = s.RightPanelWidth;
+            SavedPreviewSplitRatio = s.PreviewSplitRatio;
 
-            StatusMessage = Loc.T(
-                "準備完了（PNG / JPEG / WebP / TIFF / BMP / GIF をドロップ、または Ctrl+V）",
-                "Ready (Drop PNG / JPEG / WebP / TIFF / BMP / GIF, or press Ctrl+V)");
-            TotalSummaryText = Loc.T("ファイルなし", "No files");
-            PreviewBeforeLabel = Loc.T("元画像", "Original");
-            PreviewAfterLabel = Loc.T("圧縮後", "Compressed");
-            PreviewComputingText = Loc.T("プレビュー計算中...", "Computing preview...");
-            PreviewStatusText = Loc.T(
-                "画像を選択するとリアルタイムに圧縮プレビューを計算します",
-                "Select an image for live compression preview");
+            SetStatus(() => Loc.Get("status.ready"));
+            TotalSummaryText = Loc.Get("bottom.no_files");
+            PreviewBeforeLabel = Loc.Get("preview.before_default");
+            PreviewAfterLabel = Loc.Get("preview.after_default");
+            PreviewComputingText = Loc.Get("preview.computing");
+            PreviewStatusText = Loc.Get("preview.select_prompt");
+            PreviewDetailText = string.Empty;
             UpdateFilterCounts();
+            OnPropertyChanged(nameof(CurrentFontFamily));
         }
         finally
         {
@@ -686,7 +757,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         var settings = new AppSettings
         {
             Preset = SelectedPreset.Kind,
-            Language = (AppLanguage)Math.Clamp(SelectedLanguageIndex, 0, 2),
+            Language = SelectedLanguage.Language,
             SmartEnabled = SmartEnabled,
             TargetSsim2 = Math.Clamp(TargetSsim2, 50.0, 98.0),
             TextGuardIndex = SelectedTextGuardIndex,
@@ -716,6 +787,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             IsPreviewOpen = IsPreviewOpen,
             PreviewViewModeIndex = SelectedPreviewViewModeIndex,
             PreviewBackdropIndex = SelectedPreviewBackdropIndex,
+            WindowWidth = SavedWindowWidth,
+            WindowHeight = SavedWindowHeight,
+            WindowMaximized = SavedWindowMaximized,
+            RightPanelWidth = SavedRightPanelWidth,
+            PreviewSplitRatio = SavedPreviewSplitRatio,
         };
 
         try
@@ -732,23 +808,38 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         try
         {
-            uint abi = OripixNativeEngine.GetAbiVersion();
-            EngineBadgeText = $"Rust Engine ABI v{abi}";
+            _nativeAbiVersion = OripixNativeEngine.GetAbiVersion();
+            _nativeAbiError = null;
         }
         catch (Exception ex)
         {
-            EngineBadgeText = $"Engine Error: {ex.Message}";
+            _nativeAbiVersion = null;
+            _nativeAbiError = ex.Message;
+        }
+
+        UpdateEngineBadgeText();
+    }
+
+    private void UpdateEngineBadgeText()
+    {
+        if (_nativeAbiVersion is uint abi)
+        {
+            EngineBadgeText = Loc.Format("toolbar.engine_badge", abi);
+        }
+        else if (!string.IsNullOrEmpty(_nativeAbiError))
+        {
+            EngineBadgeText = Loc.Format("toolbar.engine_error", _nativeAbiError);
         }
     }
 
-    partial void OnSelectedLanguageIndexChanged(int value)
+    partial void OnSelectedLanguageChanged(LanguageOption value)
     {
-        if (_isInitializing || _refreshingLocalization || value < 0)
+        if (_isInitializing || _refreshingLocalization || value is null)
         {
             return;
         }
 
-        AppStrings.Current.SetLanguage((AppLanguage)Math.Clamp(value, 0, 2));
+        AppStrings.Current.SetLanguage(value.Language);
     }
 
     partial void OnSelectedItemChanged(QueueItemViewModel? value)
@@ -940,7 +1031,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         if (target is null)
         {
             ClearPreviewBitmaps();
-            PreviewStatusText = Loc.T("画像を選択するとリアルタイムに圧縮プレビューを計算します", "Select an image for live compression preview");
+            PreviewStatusText = Loc.Get("preview.select_prompt");
+            PreviewDetailText = string.Empty;
             PreviewDecisionText = string.Empty;
             PreviewQualityBadgeText = string.Empty;
             PreviewDiffText = string.Empty;
@@ -957,11 +1049,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
         IsPreviewComputing = true;
         PreviewComputingText = SmartEnabled
-            ? Loc.T("最適画質を探索中...", "Searching optimal quality...")
-            : Loc.T("プレビュー計算中...", "Computing preview...");
+            ? Loc.Get("preview.searching")
+            : Loc.Get("preview.computing");
         PreviewStatusText = SmartEnabled
-            ? Loc.T($"最適画質を探索中: {target.FileName}...", $"Searching optimal quality: {target.FileName}...")
-            : Loc.T($"プレビュー計算中: {target.FileName}...", $"Computing preview: {target.FileName}...");
+            ? Loc.Format("preview.searching_file", target.FileName)
+            : Loc.Format("preview.computing_file", target.FileName);
 
         _ = Task.Run(async () =>
         {
@@ -1058,9 +1150,10 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                     {
                         long saved = afterBytes.Length - probeWebp.Data.Length;
                         string pct = FormattingHelper.FormatSavingsPercent(afterBytes.Length, probeWebp.Data.Length);
-                        suggestionText = Loc.T(
-                            $"WebP に変換するとさらに {FormattingHelper.FormatBytes(saved)} ({pct}) 軽くなります",
-                            $"Converting to WebP saves another {FormattingHelper.FormatBytes(saved)} ({pct})");
+                        suggestionText = Loc.Format(
+                            "preview.suggest_webp",
+                            FormattingHelper.FormatBytes(saved),
+                            pct);
                     }
                 }
 
@@ -1103,18 +1196,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                         _lastPreviewSourcePath = null;
                     }
 
-                    PreviewBeforeLabel = Loc.T($"元画像 ({FormattingHelper.FormatBytes(sourceBytes.Length)})", $"Original ({FormattingHelper.FormatBytes(sourceBytes.Length)})");
+                    PreviewBeforeLabel = Loc.Format("preview.before_with_size", FormattingHelper.FormatBytes(sourceBytes.Length));
 
                     if (compressed.Status == NativeStatusCode.FallbackOriginal)
                     {
-                        PreviewAfterLabel = Loc.T($"元を維持 ({FormattingHelper.FormatBytes(sourceBytes.Length)})", $"Kept Orig ({FormattingHelper.FormatBytes(sourceBytes.Length)})");
-                        PreviewQualityBadgeText = Loc.T("完全可逆 (100)", "Lossless (100)");
+                        PreviewAfterLabel = Loc.Format("preview.after_kept_orig", FormattingHelper.FormatBytes(sourceBytes.Length));
+                        PreviewQualityBadgeText = Loc.Get("quality.lossless_100");
                         PreviewDecisionText = compressed.DecisionFlags.HasFlag(NativeDecisionFlags.SmartUsed)
-                            ? Loc.T("元画像がすでに最適サイズです", "Source is already at optimal size")
+                            ? Loc.Get("preview.already_optimal")
                             : string.Empty;
-                        PreviewStatusText = Loc.T(
-                            $"元: {FormattingHelper.FormatBytes(sourceBytes.Length)} → 元画像を維持 (0.0%) | {sw.ElapsedMilliseconds} ms",
-                            $"Orig: {FormattingHelper.FormatBytes(sourceBytes.Length)} → Kept original (0.0%) | {sw.ElapsedMilliseconds} ms");
+                        PreviewStatusText = Loc.Format("preview.status_kept_orig", FormattingHelper.FormatBytes(sourceBytes.Length));
+                        PreviewDetailText = Loc.Format("preview.status_elapsed_only", sw.ElapsedMilliseconds);
                     }
                     else if (compressed.Status is NativeStatusCode.Ok or NativeStatusCode.FallbackLossless)
                     {
@@ -1123,46 +1215,54 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                             ? string.Empty
                             : compressed.DetectedFormat.ToString().ToUpperInvariant();
                         string colorInfo = compressed.OutputColorType == NativeColorType.Indexed && compressed.PaletteColors > 0
-                            ? Loc.T($"{fmtName} / Indexed ({compressed.PaletteColors}色)", $"{fmtName} / Indexed ({compressed.PaletteColors}c)")
+                            ? Loc.Format("preview.color_indexed_short", fmtName, compressed.PaletteColors)
                             : $"{fmtName} / {compressed.OutputColorType}";
-                        string tag = compressed.Status == NativeStatusCode.FallbackLossless ? Loc.T("APNG可逆", "APNG Lossless") : fmtName;
+                        string tag = compressed.Status == NativeStatusCode.FallbackLossless
+                            ? Loc.Get("preview.apng_lossless")
+                            : fmtName;
                         string decision = FormattingHelper.FormatDecisionSummary(
                             compressed.DetectedFormat,
                             compressed.SelectedQuality,
                             compressed.SelectedColors,
                             compressed.PaletteColors,
-                            compressed.DecisionFlags);
-                        string labelPrefix = !string.IsNullOrEmpty(decision)
-                            ? decision
-                                .Replace("自動: ", string.Empty)
-                                .Replace("推定: ", string.Empty)
-                                .Replace("最適形式: ", string.Empty)
-                                .Replace("Auto: ", string.Empty)
-                                .Replace("Est.: ", string.Empty)
-                                .Replace("Best Format: ", string.Empty)
-                            : tag;
+                            compressed.DecisionFlags,
+                            includePrefix: true);
+                        string decisionBody = FormattingHelper.FormatDecisionSummary(
+                            compressed.DetectedFormat,
+                            compressed.SelectedQuality,
+                            compressed.SelectedColors,
+                            compressed.PaletteColors,
+                            compressed.DecisionFlags,
+                            includePrefix: false);
+                        string labelPrefix = !string.IsNullOrEmpty(decisionBody) ? decisionBody : tag;
 
                         PreviewAfterLabel = $"{labelPrefix} ({FormattingHelper.FormatBytes(afterBytes.Length)} / {pct})";
                         PreviewQualityBadgeText = compressed.AchievedSsim2 is float ssim2
                             ? FormattingHelper.FormatPerceptualQualityLabel(ssim2)
                             : string.Empty;
                         PreviewDecisionText = decision;
-                        PreviewStatusText = Loc.T(
-                            $"元: {FormattingHelper.FormatBytes(sourceBytes.Length)} → 予測: {FormattingHelper.FormatBytes(afterBytes.Length)} ({pct}) | {colorInfo} | {sw.ElapsedMilliseconds} ms",
-                            $"Orig: {FormattingHelper.FormatBytes(sourceBytes.Length)} → Est: {FormattingHelper.FormatBytes(afterBytes.Length)} ({pct}) | {colorInfo} | {sw.ElapsedMilliseconds} ms");
+                        PreviewStatusText = Loc.Format(
+                            "preview.status_estimate",
+                            FormattingHelper.FormatBytes(sourceBytes.Length),
+                            FormattingHelper.FormatBytes(afterBytes.Length),
+                            pct);
+                        PreviewDetailText = Loc.Format("preview.status_detail", colorInfo, sw.ElapsedMilliseconds);
                     }
                     else
                     {
-                        PreviewAfterLabel = Loc.T("エラー", "Error");
+                        PreviewAfterLabel = Loc.Get("preview.after_error");
                         PreviewQualityBadgeText = string.Empty;
                         PreviewDecisionText = string.Empty;
-                        PreviewStatusText = Loc.T($"プレビュー失敗: {compressed.ErrorMessage}", $"Preview failed: {compressed.ErrorMessage}");
+                        PreviewDetailText = string.Empty;
+                        string localizedErr = FormattingHelper.FormatErrorMessage(compressed.Status, null, compressed.ErrorMessage);
+                        PreviewStatusText = Loc.Format("preview.failed", localizedErr);
                     }
 
                     PreviewDiffText = diffResult is not null
-                        ? Loc.T(
-                            $"差分ピクセル: {diffResult.Metrics.ChangedPixelPercent:0.0}% | 最大Δ: {diffResult.Metrics.MaxChannelDelta}",
-                            $"Changed: {diffResult.Metrics.ChangedPixelPercent:0.0}% | Max Δ: {diffResult.Metrics.MaxChannelDelta}")
+                        ? Loc.Format(
+                            "preview.diff_metrics",
+                            diffResult.Metrics.ChangedPixelPercent,
+                            diffResult.Metrics.MaxChannelDelta)
                         : string.Empty;
 
                     PreviewSuggestionText = suggestionText ?? string.Empty;
@@ -1190,7 +1290,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                 {
                     if (!_disposed && seq == Volatile.Read(ref _previewSequence))
                     {
-                        PreviewStatusText = Loc.T($"プレビューエラー: {ex.Message}", $"Preview error: {ex.Message}");
+                        PreviewStatusText = Loc.Format("preview.error", ex.Message);
+                        PreviewDetailText = string.Empty;
                         IsPreviewComputing = false;
                     }
                 });
@@ -1268,9 +1369,10 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                     Bitmap? oldDiff = PreviewDiffBitmap;
                     PreviewDiffBitmap = diff.Bitmap;
                     oldDiff?.Dispose();
-                    PreviewDiffText = Loc.T(
-                        $"差分ピクセル: {diff.Metrics.ChangedPixelPercent:0.0}% | 最大Δ: {diff.Metrics.MaxChannelDelta}",
-                        $"Changed: {diff.Metrics.ChangedPixelPercent:0.0}% | Max Δ: {diff.Metrics.MaxChannelDelta}");
+                    PreviewDiffText = Loc.Format(
+                        "preview.diff_metrics",
+                        diff.Metrics.ChangedPixelPercent,
+                        diff.Metrics.MaxChannelDelta);
                 });
             }
             catch
@@ -1380,16 +1482,14 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         bool copied = await _platform.CopyImageToClipboardAsync(PreviewAfterBitmap, filePath);
         if (copied)
         {
-            string sizePart = _lastPreviewBytes is not null
-                ? $" ({FormattingHelper.FormatBytes(_lastPreviewBytes.Length)})"
-                : string.Empty;
-            StatusMessage = Loc.T(
-                $"圧縮後の画像をクリップボードにコピーしました{sizePart}。",
-                $"Copied compressed image to clipboard{sizePart}.");
+            long? copiedBytes = _lastPreviewBytes?.Length;
+            SetStatus(() => copiedBytes is long bytes
+                ? Loc.Format("status.copied_clipboard_with_size", FormattingHelper.FormatBytes(bytes))
+                : Loc.Get("status.copied_clipboard"));
         }
         else
         {
-            StatusMessage = Loc.T("クリップボードへのコピーに失敗しました。", "Failed to copy image to clipboard.");
+            SetStatus(() => Loc.Get("status.copy_failed"));
         }
     }
 
@@ -1446,7 +1546,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         var discovered = FileDiscoveryService.Discover(paths, _itemLookup.Keys, isClipboardStaging);
         if (discovered.Count == 0)
         {
-            StatusMessage = Loc.T("追加可能な新規画像ファイルが見つかりませんでした。", "No new supported image files found.");
+            SetStatus(() => Loc.Get("status.no_new_images"));
             return 0;
         }
 
@@ -1472,7 +1572,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
         EnqueueMetadataAndThumbnails(addedItems);
 
-        StatusMessage = Loc.T($"{discovered.Count} 件の画像を追加しました。", $"Added {discovered.Count} image(s) to queue.");
+        int addedCount = discovered.Count;
+        SetStatus(() => Loc.Format("status.added_images", addedCount));
         return discovered.Count;
     }
 
@@ -1581,7 +1682,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         else
         {
-            StatusMessage = Loc.T("クリップボードに画像または対応ファイルがありません。", "No supported image or file found in clipboard.");
+            SetStatus(() => Loc.Get("status.clipboard_empty"));
         }
     }
 
@@ -1589,7 +1690,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private async Task PickOutputFolderAsync()
     {
         if (_platform is null) return;
-        string? folder = await _platform.PickSingleFolderAsync(Loc.T("出力先フォルダを選択", "Select Output Folder"));
+        string? folder = await _platform.PickSingleFolderAsync(Loc.Get("dialog.select_output_folder_title"));
         if (!string.IsNullOrWhiteSpace(folder))
         {
             OutputDirectory = folder;
@@ -1601,12 +1702,24 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanStartCompression))]
     private async Task StartCompressionAsync()
     {
-        if (IsOutputFolderMode && string.IsNullOrWhiteSpace(OutputDirectory))
+        List<QueueItemViewModel> targets = Items
+            .Where(i => i.NeedsCompression)
+            .ToList();
+
+        if (targets.Count == 0)
         {
-            StatusMessage = Loc.T("出力先フォルダを指定してください。", "Please specify an output folder.");
+            SetStatus(() => Loc.Get("status.all_already_compressed"));
             return;
         }
 
+        await RunCompressionTargetsAsync(targets);
+    }
+
+    private bool CanRecompressAll() => !IsRunning && Items.Count > 0;
+
+    [RelayCommand(CanExecute = nameof(CanRecompressAll))]
+    private async Task RecompressAllAsync()
+    {
         List<QueueItemViewModel> targets = Items
             .Where(i => i.Status != QueueItemStatus.Processing)
             .ToList();
@@ -1614,6 +1727,49 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         if (targets.Count == 0)
         {
             return;
+        }
+
+        await RunCompressionTargetsAsync(targets);
+    }
+
+    private bool CanRecompressItem(QueueItemViewModel? item) => !IsRunning && item is not null;
+
+    [RelayCommand(CanExecute = nameof(CanRecompressItem))]
+    private async Task RecompressItemAsync(QueueItemViewModel? item)
+    {
+        if (IsRunning || item is null)
+        {
+            return;
+        }
+
+        await RunCompressionTargetsAsync([item]);
+    }
+
+    private async Task RunCompressionTargetsAsync(List<QueueItemViewModel> targets)
+    {
+        if (IsOutputFolderMode && string.IsNullOrWhiteSpace(OutputDirectory))
+        {
+            SetStatus(() => Loc.Get("status.specify_output_folder"));
+            return;
+        }
+
+        if (targets.Count == 0)
+        {
+            return;
+        }
+
+        if (IsOverwriteMode && !BackupToRecycleBin && _platform is not null)
+        {
+            bool confirmed = await _platform.ConfirmAsync(
+                Loc.Get("confirm.overwrite_title"),
+                Loc.Format("confirm.overwrite_message", targets.Count),
+                Loc.Get("confirm.overwrite_confirm"),
+                Loc.Get("confirm.cancel"),
+                isDestructive: true);
+            if (!confirmed)
+            {
+                return;
+            }
         }
 
         foreach (QueueItemViewModel item in targets)
@@ -1631,12 +1787,13 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _lastBatchOpenTarget = null;
         OverallProgressPercent = 0;
         IsRunning = true;
-        StatusMessage = Loc.T($"圧縮を実行中... (0 / {_batchTotalCount})", $"Compressing... (0 / {_batchTotalCount})");
+        SetStatus(() => Loc.Format("status.compressing", _completedCount, _batchTotalCount));
 
         var compressionOptions = BuildCompressionOptions(forPreview: false);
         var outputOptions = BuildOutputOptions();
         int degree = SelectedParallelism.Degree;
         var batchSw = Stopwatch.StartNew();
+        var completedResults = new ConcurrentDictionary<string, BatchItemResult>(StringComparer.OrdinalIgnoreCase);
 
         try
         {
@@ -1647,7 +1804,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                 degree,
                 onItemStarted: path => _dispatchToUi(() =>
                 {
-                    if (_itemLookup.TryGetValue(path, out var vm))
+                    if (!IsRunning) return;
+                    if (_itemLookup.TryGetValue(path, out var vm) && !completedResults.ContainsKey(path))
                     {
                         vm.MarkStarted();
                         UpdateFilterCounts();
@@ -1655,34 +1813,57 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                 }),
                 onItemProgress: prog => _dispatchToUi(() =>
                 {
-                    if (_itemLookup.TryGetValue(prog.SourcePath, out var vm))
+                    if (!IsRunning) return;
+                    if (_itemLookup.TryGetValue(prog.SourcePath, out var vm) && !completedResults.ContainsKey(prog.SourcePath))
                     {
                         vm.UpdateProgress(prog.Stage, prog.Percent);
                     }
                 }),
-                onItemCompleted: result => _dispatchToUi(() =>
+                onItemCompleted: result =>
                 {
-                    if (_itemLookup.TryGetValue(result.SourcePath, out var vm))
+                    completedResults[result.SourcePath] = result;
+                    _dispatchToUi(() =>
                     {
-                        vm.ApplyResult(result);
-                    }
+                        if (_itemLookup.TryGetValue(result.SourcePath, out var vm))
+                        {
+                            vm.ApplyResult(result);
+                        }
 
-                    _completedCount++;
-                    OverallProgressPercent = _batchTotalCount > 0
-                        ? (double)_completedCount / _batchTotalCount * 100.0
-                        : 100.0;
-                    StatusMessage = Loc.T($"圧縮を実行中... ({_completedCount} / {_batchTotalCount})", $"Compressing... ({_completedCount} / {_batchTotalCount})");
-                    UpdateSummary();
-                    UpdateFilterCounts();
-                    if (SelectedFilterIndex != 0)
-                    {
-                        RebuildFilteredItems();
-                    }
-                }),
+                        if (!IsRunning) return;
+
+                        _completedCount = completedResults.Count;
+                        OverallProgressPercent = _batchTotalCount > 0
+                            ? (double)_completedCount / _batchTotalCount * 100.0
+                            : 100.0;
+                        SetStatus(() => Loc.Format("status.compressing", _completedCount, _batchTotalCount));
+                        UpdateSummary();
+                        UpdateFilterCounts();
+                        OnPropertyChanged(nameof(HasCompletedItems));
+                        ClearCompletedCommand.NotifyCanExecuteChanged();
+                        if (SelectedFilterIndex != 0)
+                        {
+                            RebuildFilteredItems();
+                        }
+                    });
+                },
                 cancellationToken: _batchCts.Token);
 
+            // Ensure all completed item results are applied synchronously on the UI thread before summarizing.
+            foreach ((string sourcePath, BatchItemResult res) in completedResults)
+            {
+                if (_itemLookup.TryGetValue(sourcePath, out var vm))
+                {
+                    vm.ApplyResult(res);
+                }
+            }
+
+            _completedCount = completedResults.Count;
+            OverallProgressPercent = 100.0;
             batchSw.Stop();
-            StatusMessage = Loc.T($"完了: {_completedCount} / {_batchTotalCount} 件を処理しました。", $"Done: processed {_completedCount} / {_batchTotalCount} item(s).");
+            int doneCount = _completedCount;
+            int totalCount = _batchTotalCount;
+            IsRunning = false;
+            SetStatus(() => Loc.Format("status.done", doneCount, totalCount));
             PopulateBatchSummary(targets, batchSw.Elapsed);
         }
         catch (OperationCanceledException)
@@ -1693,7 +1874,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                 vm.Status = QueueItemStatus.Cancelled;
             }
 
-            StatusMessage = Loc.T("圧縮処理をキャンセルしました。", "Compression cancelled.");
+            SetStatus(() => Loc.Get("status.cancelled"));
         }
         finally
         {
@@ -1701,7 +1882,31 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             UpdateSummary();
             UpdateFilterCounts();
             RebuildFilteredItems();
+            OnPropertyChanged(nameof(HasCompletedItems));
+            ClearCompletedCommand.NotifyCanExecuteChanged();
+            RecompressAllCommand.NotifyCanExecuteChanged();
+            RecompressItemCommand.NotifyCanExecuteChanged();
         }
+    }
+
+    public async Task<bool> ConfirmCloseWhileRunningAsync()
+    {
+        if (!IsRunning)
+        {
+            return true;
+        }
+
+        if (_platform is null)
+        {
+            return true;
+        }
+
+        return await _platform.ConfirmAsync(
+            Loc.Get("confirm.close_running_title"),
+            Loc.Get("confirm.close_running_message"),
+            Loc.Get("confirm.close_running_confirm"),
+            Loc.Get("confirm.close_running_cancel"),
+            isDestructive: true);
     }
 
     private void PopulateBatchSummary(IReadOnlyList<QueueItemViewModel> targets, TimeSpan elapsed)
@@ -1737,26 +1942,43 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
         long saved = Math.Max(0, st.OrigSum - st.OutSum);
         string pct = FormattingHelper.FormatSavingsPercent(st.OrigSum, st.OutSum);
-        BatchSummaryHeadline = Loc.T(
-            $"圧縮完了: {st.ProcessedCount} 件 ({FormattingHelper.FormatBytes(st.OrigSum)} → {FormattingHelper.FormatBytes(st.OutSum)} / {pct})",
-            $"Completed: {st.ProcessedCount} file(s) ({FormattingHelper.FormatBytes(st.OrigSum)} → {FormattingHelper.FormatBytes(st.OutSum)} / {pct})");
-        BatchSummaryDetail = Loc.T(
-            $"{FormattingHelper.FormatBytes(saved)} 削減 · 所要 {st.Elapsed.TotalSeconds:0.0} 秒" + (st.ErrorCount > 0 ? $" · エラー {st.ErrorCount} 件" : string.Empty),
-            $"Saved {FormattingHelper.FormatBytes(saved)} · {st.Elapsed.TotalSeconds:0.0}s" + (st.ErrorCount > 0 ? $" · {st.ErrorCount} error(s)" : string.Empty));
+        BatchSummaryHeadline = Loc.Format(
+            "batch.summary_headline",
+            st.ProcessedCount,
+            FormattingHelper.FormatBytes(st.OrigSum),
+            FormattingHelper.FormatBytes(st.OutSum),
+            pct);
+        BatchSummaryDetail = st.ErrorCount > 0
+            ? Loc.Format("batch.summary_detail_errors", FormattingHelper.FormatBytes(saved), st.Elapsed.TotalSeconds, st.ErrorCount)
+            : Loc.Format("batch.summary_detail", FormattingHelper.FormatBytes(saved), st.Elapsed.TotalSeconds);
     }
 
     [RelayCommand(CanExecute = nameof(IsRunning))]
     private void CancelCompression()
     {
         _batchCts?.Cancel();
-        StatusMessage = Loc.T("キャンセル要求を送信中...", "Cancelling...");
+        SetStatus(() => Loc.Get("status.cancelling"));
     }
 
     private bool CanClearAll() => !IsRunning && Items.Count > 0;
 
     [RelayCommand(CanExecute = nameof(CanClearAll))]
-    private void ClearAll()
+    private async Task ClearAllAsync()
     {
+        if (Items.Count >= ClearAllConfirmThreshold && _platform is not null)
+        {
+            bool confirmed = await _platform.ConfirmAsync(
+                Loc.Get("confirm.clear_all_title"),
+                Loc.Format("confirm.clear_all_message", Items.Count),
+                Loc.Get("confirm.clear_all_confirm"),
+                Loc.Get("confirm.cancel"),
+                isDestructive: true);
+            if (!confirmed)
+            {
+                return;
+            }
+        }
+
         _thumbCts.Cancel();
         _thumbCts.Dispose();
         _thumbCts = new CancellationTokenSource();
@@ -1776,10 +1998,12 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         OverallProgressPercent = 0;
         NotifyQueueCountsChanged();
         UpdateSummary();
-        StatusMessage = Loc.T("キューをクリアしました。", "Queue cleared.");
+        SetStatus(() => Loc.Get("status.queue_cleared"));
     }
 
-    [RelayCommand]
+    private bool CanClearCompleted() => !IsRunning && Items.Any(i => i.IsCompleted);
+
+    [RelayCommand(CanExecute = nameof(CanClearCompleted))]
     private void ClearCompleted()
     {
         if (IsRunning) return;
@@ -1839,6 +2063,13 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void OpenOriginalLocation(QueueItemViewModel? item)
+    {
+        if (_platform is null || item is null) return;
+        _platform.OpenFolderInExplorer(item.FullPath);
+    }
+
+    [RelayCommand]
     private void OpenOutputLocation(QueueItemViewModel? item)
     {
         if (_platform is null || item is null) return;
@@ -1846,6 +2077,19 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             ? item.OutputPath
             : item.FullPath;
         _platform.OpenFolderInExplorer(target);
+    }
+
+    [RelayCommand]
+    private async Task CopyFilePathAsync(QueueItemViewModel? item)
+    {
+        if (_platform is null || item is null) return;
+        string target = !string.IsNullOrWhiteSpace(item.OutputPath) && File.Exists(item.OutputPath)
+            ? item.OutputPath
+            : item.FullPath;
+        if (await _platform.CopyTextToClipboardAsync(target))
+        {
+            SetStatus(() => Loc.Get("status.path_copied"));
+        }
     }
 
     private CompressionOptions BuildCompressionOptions(bool forPreview = false)
@@ -1913,9 +2157,13 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(HasItems));
         OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(HasCompletedItems));
         OnPropertyChanged(nameof(IsPreviewVisible));
         UpdateFilterCounts();
         StartCompressionCommand.NotifyCanExecuteChanged();
+        RecompressAllCommand.NotifyCanExecuteChanged();
+        RecompressItemCommand.NotifyCanExecuteChanged();
+        ClearCompletedCommand.NotifyCanExecuteChanged();
         ClearAllCommand.NotifyCanExecuteChanged();
     }
 
@@ -1926,11 +2174,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             nextLabels =
             [
-                Loc.T("すべて", "All"),
-                Loc.T("待機・処理中", "Pending"),
-                Loc.T("圧縮完了", "Done"),
-                Loc.T("元を維持", "Kept Orig"),
-                Loc.T("エラー・中断", "Errors"),
+                Loc.Get("queue.filter.all"),
+                Loc.Get("queue.filter.pending"),
+                Loc.Get("queue.filter.done"),
+                Loc.Get("queue.filter.fallback"),
+                Loc.Get("queue.filter.error"),
             ];
         }
         else
@@ -1961,11 +2209,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
             nextLabels =
             [
-                Loc.T($"すべて ({Items.Count})", $"All ({Items.Count})"),
-                Loc.T($"待機・処理中 ({pending})", $"Pending ({pending})"),
-                Loc.T($"圧縮完了 ({succeeded})", $"Done ({succeeded})"),
-                Loc.T($"元を維持 ({fallback})", $"Kept Orig ({fallback})"),
-                Loc.T($"エラー・中断 ({error})", $"Errors ({error})"),
+                Loc.Format("queue.filter.all_count", Items.Count),
+                Loc.Format("queue.filter.pending_count", pending),
+                Loc.Format("queue.filter.done_count", succeeded),
+                Loc.Format("queue.filter.fallback_count", fallback),
+                Loc.Format("queue.filter.error_count", error),
             ];
         }
 
@@ -2033,7 +2281,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         if (Items.Count == 0)
         {
-            TotalSummaryText = Loc.T("ファイルなし", "No files");
+            TotalSummaryText = Loc.Get("bottom.no_files");
             return;
         }
 
@@ -2041,18 +2289,20 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         var finished = Items.Where(i => i.OutputBytes.HasValue).ToList();
         if (finished.Count == 0)
         {
-            TotalSummaryText = Loc.T(
-                $"合計 {Items.Count} 件 ({FormattingHelper.FormatBytes(totalOrig)})",
-                $"{Items.Count} file(s) ({FormattingHelper.FormatBytes(totalOrig)})");
+            TotalSummaryText = Loc.Format("bottom.total_files", Items.Count, FormattingHelper.FormatBytes(totalOrig));
             return;
         }
 
         long processedOrig = finished.Sum(i => i.OriginalBytes);
         long processedOut = finished.Sum(i => i.OutputBytes!.Value);
         string pct = FormattingHelper.FormatSavingsPercent(processedOrig, processedOut);
-        TotalSummaryText = Loc.T(
-            $"合計 {Items.Count} 件 | 完了 {finished.Count} 件: {FormattingHelper.FormatBytes(processedOrig)} → {FormattingHelper.FormatBytes(processedOut)} ({pct})",
-            $"{Items.Count} file(s) | {finished.Count} done: {FormattingHelper.FormatBytes(processedOrig)} → {FormattingHelper.FormatBytes(processedOut)} ({pct})");
+        TotalSummaryText = Loc.Format(
+            "bottom.total_files_done",
+            Items.Count,
+            finished.Count,
+            FormattingHelper.FormatBytes(processedOrig),
+            FormattingHelper.FormatBytes(processedOut),
+            pct);
     }
 
     public void Dispose()
@@ -2074,6 +2324,13 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         CancelAndDispose(ref _previewCts);
         CancelAndDispose(ref _batchCts);
         ClearPreviewBitmaps();
+
+        if (_platform is not null)
+        {
+            TempFileCleanupService.CleanupDirectory(
+                Path.Combine(TempFileCleanupService.GetDefaultTempRoot(), "Clipboard"),
+                TimeSpan.FromMinutes(10));
+        }
     }
 
     private static void CancelAndDispose(ref CancellationTokenSource? cts)

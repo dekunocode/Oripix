@@ -1,7 +1,11 @@
 using System.Diagnostics;
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Oripix.Core.Localization;
@@ -13,18 +17,18 @@ public sealed class AvaloniaPlatformInteractionService(Window owner) : IPlatform
     public async Task<IReadOnlyList<string>> PickImageFilesAsync()
     {
         AppStrings loc = AppStrings.Current;
-        var allType = new FilePickerFileType(loc.T("対応画像 (PNG, JPEG, WebP, TIFF, BMP, GIF)", "Supported Images (PNG, JPEG, WebP, TIFF, BMP, GIF)"))
+        var allType = new FilePickerFileType(loc.Get("dialog.filter_all_images"))
         {
             Patterns = ["*.png", "*.jpg", "*.jpeg", "*.jfif", "*.webp", "*.tif", "*.tiff", "*.bmp", "*.gif"],
         };
-        var pngType = new FilePickerFileType(loc.T("PNG 画像", "PNG Image")) { Patterns = ["*.png"] };
-        var jpegType = new FilePickerFileType(loc.T("JPEG 画像", "JPEG Image")) { Patterns = ["*.jpg", "*.jpeg", "*.jfif"] };
-        var webpType = new FilePickerFileType(loc.T("WebP 画像", "WebP Image")) { Patterns = ["*.webp"] };
-        var tiffType = new FilePickerFileType(loc.T("TIFF 画像", "TIFF Image")) { Patterns = ["*.tif", "*.tiff"] };
+        var pngType = new FilePickerFileType(loc.Get("dialog.filter_png")) { Patterns = ["*.png"] };
+        var jpegType = new FilePickerFileType(loc.Get("dialog.filter_jpeg")) { Patterns = ["*.jpg", "*.jpeg", "*.jfif"] };
+        var webpType = new FilePickerFileType(loc.Get("dialog.filter_webp")) { Patterns = ["*.webp"] };
+        var tiffType = new FilePickerFileType(loc.Get("dialog.filter_tiff")) { Patterns = ["*.tif", "*.tiff"] };
 
         var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = loc.T("圧縮する画像を選択", "Select Images to Compress"),
+            Title = loc.Get("dialog.select_images_title"),
             AllowMultiple = true,
             FileTypeFilter =
             [
@@ -44,7 +48,7 @@ public sealed class AvaloniaPlatformInteractionService(Window owner) : IPlatform
     {
         var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
-            Title = AppStrings.Current.T("圧縮するフォルダを選択", "Select Folders to Compress"),
+            Title = AppStrings.Current.Get("dialog.select_folders_title"),
             AllowMultiple = true,
         });
 
@@ -143,6 +147,123 @@ public sealed class AvaloniaPlatformInteractionService(Window owner) : IPlatform
         {
             return false;
         }
+    }
+
+    public async Task<bool> CopyTextToClipboardAsync(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+
+        IClipboard? clipboard = TopLevel.GetTopLevel(owner)?.Clipboard;
+        if (clipboard is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            await clipboard.SetTextAsync(text);
+            await clipboard.FlushAsync();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public async Task<bool> ConfirmAsync(
+        string title,
+        string message,
+        string confirmText,
+        string cancelText,
+        bool isDestructive = false)
+    {
+        var dialog = new Window
+        {
+            Title = title,
+            Width = 430,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            FontFamily = FontFamily.Parse(AppStrings.Current.FontFamilyName),
+            Icon = owner.Icon,
+        };
+
+        var cancelButton = new Button
+        {
+            Content = cancelText,
+            Padding = new Thickness(14, 6),
+            MinWidth = 92,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            IsCancel = true,
+            IsDefault = isDestructive,
+        };
+        AutomationProperties.SetName(cancelButton, cancelText);
+
+        var confirmButton = new Button
+        {
+            Content = confirmText,
+            Padding = new Thickness(14, 6),
+            MinWidth = 92,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            FontWeight = FontWeight.SemiBold,
+            IsDefault = !isDestructive,
+        };
+        AutomationProperties.SetName(confirmButton, confirmText);
+
+        if (isDestructive)
+        {
+            confirmButton.Background = new SolidColorBrush(Color.Parse("#C42B1C"));
+            confirmButton.Foreground = Brushes.White;
+        }
+        else
+        {
+            confirmButton.Classes.Add("accent");
+        }
+
+        cancelButton.Click += (_, _) => dialog.Close(false);
+        confirmButton.Click += (_, _) => dialog.Close(true);
+
+        var buttonsPanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8,
+            Margin = new Thickness(0, 12, 0, 0),
+        };
+        buttonsPanel.Children.Add(cancelButton);
+        buttonsPanel.Children.Add(confirmButton);
+
+        var rootPanel = new StackPanel
+        {
+            Margin = new Thickness(20, 18, 20, 18),
+            Spacing = 10,
+        };
+        rootPanel.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 15,
+            FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        rootPanel.Children.Add(new TextBlock
+        {
+            Text = message,
+            FontSize = 12.5,
+            Opacity = 0.88,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 19,
+        });
+        rootPanel.Children.Add(buttonsPanel);
+
+        dialog.Content = rootPanel;
+
+        bool? result = await dialog.ShowDialog<bool?>(owner);
+        return result == true;
     }
 
     public void OpenFolderInExplorer(string fileOrFolderPath)

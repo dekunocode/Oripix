@@ -22,7 +22,6 @@ public enum QueueItemStatus
 public partial class QueueItemViewModel : ObservableObject, IDisposable
 {
     private static readonly IBrush PendingBg = new SolidColorBrush(Color.Parse("#22888888"));
-    private static readonly IBrush ProcessingBg = new SolidColorBrush(Color.Parse("#330078D4"));
     private static readonly IBrush SuccessBg = new SolidColorBrush(Color.Parse("#2E107C10"));
     private static readonly IBrush WarningBg = new SolidColorBrush(Color.Parse("#33CA5010"));
     private static readonly IBrush ErrorBg = new SolidColorBrush(Color.Parse("#33D13438"));
@@ -38,6 +37,7 @@ public partial class QueueItemViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(IsProcessing))]
     [NotifyPropertyChangedFor(nameof(IsCompleted))]
     [NotifyPropertyChangedFor(nameof(CanOpenOutput))]
+    [NotifyPropertyChangedFor(nameof(HasOutputFile))]
     [NotifyPropertyChangedFor(nameof(StatusBadgeText))]
     [NotifyPropertyChangedFor(nameof(BadgeBackground))]
     [NotifyPropertyChangedFor(nameof(SizeSummaryText))]
@@ -57,6 +57,7 @@ public partial class QueueItemViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanOpenOutput))]
+    [NotifyPropertyChangedFor(nameof(HasOutputFile))]
     private string? _outputPath;
 
     [ObservableProperty]
@@ -87,6 +88,8 @@ public partial class QueueItemViewModel : ObservableObject, IDisposable
 
     public bool IsProcessing => Status == QueueItemStatus.Processing;
     public bool IsCompleted => Status is QueueItemStatus.Succeeded or QueueItemStatus.FallbackOriginal or QueueItemStatus.FallbackLossless;
+    public bool NeedsCompression => Status is QueueItemStatus.Pending or QueueItemStatus.Error or QueueItemStatus.Cancelled;
+    public bool HasOutputFile => !string.IsNullOrWhiteSpace(OutputPath) && File.Exists(OutputPath);
     public bool CanOpenOutput => !string.IsNullOrWhiteSpace(OutputPath) || File.Exists(FullPath);
 
     public string StatusBadgeText
@@ -96,18 +99,18 @@ public partial class QueueItemViewModel : ObservableObject, IDisposable
             AppStrings loc = AppStrings.Current;
             return Status switch
             {
-                QueueItemStatus.Pending => loc.T("待機中", "Pending"),
+                QueueItemStatus.Pending => loc.Get("queue.status.pending"),
                 QueueItemStatus.Processing => ProgressStage switch
                 {
-                    2 => loc.T($"探索中 {ProgressPercent}%", $"Searching {ProgressPercent}%"),
-                    3 => loc.T($"最適化中 {ProgressPercent}%", $"Optimizing {ProgressPercent}%"),
-                    _ => loc.T($"圧縮中 {ProgressPercent}%", $"Compressing {ProgressPercent}%"),
+                    2 => loc.Format("queue.status.searching", ProgressPercent),
+                    3 => loc.Format("queue.status.optimizing", ProgressPercent),
+                    _ => loc.Format("queue.status.compressing", ProgressPercent),
                 },
-                QueueItemStatus.Succeeded => loc.T("完了", "Done"),
-                QueueItemStatus.FallbackOriginal => loc.T("元を維持", "Kept Orig"),
-                QueueItemStatus.FallbackLossless => loc.T("APNG可逆", "APNG Lossless"),
-                QueueItemStatus.Cancelled => loc.T("中断", "Cancelled"),
-                QueueItemStatus.Error => loc.T("エラー", "Error"),
+                QueueItemStatus.Succeeded => loc.Get("queue.status.done"),
+                QueueItemStatus.FallbackOriginal => loc.Get("queue.status.kept_orig"),
+                QueueItemStatus.FallbackLossless => loc.Get("queue.status.apng_lossless"),
+                QueueItemStatus.Cancelled => loc.Get("queue.status.cancelled"),
+                QueueItemStatus.Error => loc.Get("queue.status.error"),
                 _ => string.Empty,
             };
         }
@@ -115,12 +118,23 @@ public partial class QueueItemViewModel : ObservableObject, IDisposable
 
     public IBrush BadgeBackground => Status switch
     {
-        QueueItemStatus.Processing => ProcessingBg,
+        QueueItemStatus.Processing => ResolveAccentTintBrush(),
         QueueItemStatus.Succeeded or QueueItemStatus.FallbackLossless => SuccessBg,
         QueueItemStatus.FallbackOriginal or QueueItemStatus.Cancelled => WarningBg,
         QueueItemStatus.Error => ErrorBg,
         _ => PendingBg,
     };
+
+    private static IBrush ResolveAccentTintBrush()
+    {
+        if (Avalonia.Application.Current?.TryGetResource("AccentTintMediumBrush", Avalonia.Application.Current.ActualThemeVariant, out object? res) == true
+            && res is IBrush brush)
+        {
+            return brush;
+        }
+
+        return PendingBg;
+    }
 
     public string SizeSummaryText
     {
@@ -176,7 +190,9 @@ public partial class QueueItemViewModel : ObservableObject, IDisposable
         _lastResult = result;
         OutputBytes = result.OutputBytes;
         OutputPath = result.OutputPath;
-        ErrorMessage = result.ErrorMessage;
+        ErrorMessage = result.Status is NativeStatusCode.Ok or NativeStatusCode.FallbackLossless or NativeStatusCode.FallbackOriginal
+            ? null
+            : FormattingHelper.FormatErrorMessage(result.Status, result.ErrorKey, result.ErrorMessage);
         ProgressStage = 4;
         ProgressPercent = 100;
 
@@ -219,6 +235,9 @@ public partial class QueueItemViewModel : ObservableObject, IDisposable
                     res.DecisionFlags,
                     res.AchievedSsim2)
                 : string.Empty;
+            ErrorMessage = res.Status is NativeStatusCode.Ok or NativeStatusCode.FallbackLossless or NativeStatusCode.FallbackOriginal
+                ? null
+                : FormattingHelper.FormatErrorMessage(res.Status, res.ErrorKey, res.ErrorMessage);
         }
     }
 
@@ -272,7 +291,7 @@ public partial class QueueItemViewModel : ObservableObject, IDisposable
 
         string src = result.OriginalColorType.ToString();
         string dst = result.OutputColorType == NativeColorType.Indexed && result.PaletteColors > 0
-            ? AppStrings.Current.T($"Indexed ({result.PaletteColors}色)", $"Indexed ({result.PaletteColors} colors)")
+            ? AppStrings.Current.Format("queue.color.indexed", result.PaletteColors)
             : result.OutputColorType.ToString();
 
         return $"{src} → {dst}";

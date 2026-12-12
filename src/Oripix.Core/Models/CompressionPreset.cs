@@ -24,12 +24,7 @@ public enum SmartQualityTier
 
 public sealed record CompressionPresetDefinition(
     PresetKind Kind,
-    string DisplayNameJa,
-    string DisplayNameEn,
-    string ShortBadgeJa,
-    string ShortBadgeEn,
-    string DescriptionJa,
-    string DescriptionEn,
+    string LocalizationKeyPrefix,
     bool SmartEnabled,
     float TargetSsim2,
     NativeTextGuardMode TextGuard,
@@ -49,18 +44,13 @@ public sealed record CompressionPresetDefinition(
     byte TiffCompression = 0,
     byte TiffDeflateLevel = 6)
 {
-    public string DisplayName => AppStrings.Current.IsEnglish ? DisplayNameEn : DisplayNameJa;
-    public string ShortBadge => AppStrings.Current.IsEnglish ? ShortBadgeEn : ShortBadgeJa;
-    public string Description => AppStrings.Current.IsEnglish ? DescriptionEn : DescriptionJa;
+    public string DisplayName => AppStrings.Current.Get($"{LocalizationKeyPrefix}.name");
+    public string ShortBadge => AppStrings.Current.Get($"{LocalizationKeyPrefix}.badge");
+    public string Description => AppStrings.Current.Get($"{LocalizationKeyPrefix}.desc");
 
     public static CompressionPresetDefinition SmartAuto { get; } = new(
         PresetKind.SmartAuto,
-        "おまかせ自動",
-        "Smart Auto",
-        "見た目そのまま自動",
-        "Auto Perceptual",
-        "人の目で劣化を感じない境界を自動探索して最小サイズに圧縮します",
-        "Automatically finds the smallest size with no visible quality loss.",
+        "preset.smart_auto",
         SmartEnabled: true,
         TargetSsim2: 83.0f,
         TextGuard: NativeTextGuardMode.Auto,
@@ -82,12 +72,7 @@ public sealed record CompressionPresetDefinition(
 
     public static CompressionPresetDefinition SnsShare { get; } = new(
         PresetKind.SnsShare,
-        "SNS・チャット共有",
-        "Social & Chat",
-        "EXIF/GPS削除",
-        "Strip EXIF/GPS",
-        "X・Instagram・Slack 向けに個人情報を削除して軽快に圧縮します",
-        "Strips location/EXIF metadata and optimizes for fast social & chat sharing.",
+        "preset.sns_share",
         SmartEnabled: true,
         TargetSsim2: 80.0f,
         TextGuard: NativeTextGuardMode.Auto,
@@ -109,12 +94,7 @@ public sealed record CompressionPresetDefinition(
 
     public static CompressionPresetDefinition BlogWeb { get; } = new(
         PresetKind.BlogWeb,
-        "ブログ・Web記事",
-        "Web & Blog",
-        "WebP変換・軽量",
-        "Convert to WebP",
-        "WebP への自動変換と軽量化でサイトの表示速度を高めます",
-        "Converts to lightweight WebP to speed up websites and articles.",
+        "preset.blog_web",
         SmartEnabled: true,
         TargetSsim2: 76.0f,
         TextGuard: NativeTextGuardMode.Auto,
@@ -136,12 +116,7 @@ public sealed record CompressionPresetDefinition(
 
     public static CompressionPresetDefinition UiScreenshot { get; } = new(
         PresetKind.UiScreenshot,
-        "UI・スクショ",
-        "UI & Screenshots",
-        "文字くっきり保護",
-        "Crisp Text Guard",
-        "文字のにじみやエッジ崩れを防ぎつつ PNG/WebP を最適化します",
-        "Protects sharp text and UI edges while optimizing PNG and WebP.",
+        "preset.ui_screenshot",
         SmartEnabled: true,
         TargetSsim2: 88.0f,
         TextGuard: NativeTextGuardMode.ForceOn,
@@ -163,12 +138,7 @@ public sealed record CompressionPresetDefinition(
 
     public static CompressionPresetDefinition PhotoArchive { get; } = new(
         PresetKind.PhotoArchive,
-        "写真アーカイブ",
-        "Photo Archive",
-        "高画質・EXIF維持",
-        "Keep EXIF & ICC",
-        "撮影情報 (EXIF)・色空間を保持したままほぼ無劣化で容量を節約します",
-        "Saves space with near-lossless quality while preserving EXIF & ICC profiles.",
+        "preset.photo_archive",
         SmartEnabled: true,
         TargetSsim2: 89.0f,
         TextGuard: NativeTextGuardMode.Auto,
@@ -190,12 +160,7 @@ public sealed record CompressionPresetDefinition(
 
     public static CompressionPresetDefinition PrintScan { get; } = new(
         PresetKind.PrintScan,
-        "印刷・スキャン",
-        "Print & Scan",
-        "完全可逆・劣化ゼロ",
-        "True Lossless",
-        "PNG/WebP/TIFF を完全可逆圧縮し、色プロファイルとメタデータを保持します",
-        "Losslessly compresses PNG/WebP/TIFF while keeping color profiles & metadata.",
+        "preset.print_scan",
         SmartEnabled: false,
         TargetSsim2: 100.0f,
         TextGuard: NativeTextGuardMode.Off,
@@ -217,12 +182,7 @@ public sealed record CompressionPresetDefinition(
 
     public static CompressionPresetDefinition MinSize { get; } = new(
         PresetKind.MinSize,
-        "とにかく最小容量",
-        "Smallest Size",
-        "最小形式を自動選択",
-        "Auto Best Format",
-        "WebP / JPEG / PNG から最小容量となる形式を自動選択し極限まで軽量化します",
-        "Picks the smallest format (WebP/JPEG/PNG) within visual quality targets.",
+        "preset.min_size",
         SmartEnabled: true,
         TargetSsim2: 74.0f,
         TextGuard: NativeTextGuardMode.Off,
@@ -244,12 +204,7 @@ public sealed record CompressionPresetDefinition(
 
     public static CompressionPresetDefinition Custom { get; } = new(
         PresetKind.Custom,
-        "カスタム",
-        "Custom",
-        "手動調整済み",
-        "User Modified",
-        "詳細設定で調整したカスタム設定",
-        "Custom settings adjusted in Advanced mode.",
+        "preset.custom",
         SmartEnabled: true,
         TargetSsim2: 83.0f,
         TextGuard: NativeTextGuardMode.Auto,

@@ -4,8 +4,61 @@ using Oripix.Core.Models;
 
 namespace Oripix.Core.Services;
 
+public readonly record struct NormalizedWindowLayout(
+    double Width,
+    double Height,
+    bool Maximized,
+    double RightPanelWidth,
+    double PreviewSplitRatio);
+
 public static class AppSettingsService
 {
+    public const double DefaultWindowWidth = 1040.0;
+    public const double DefaultWindowHeight = 660.0;
+    public const double MinWindowWidth = 820.0;
+    public const double MinWindowHeight = 540.0;
+    public const double DefaultRightPanelWidth = 340.0;
+    public const double MinRightPanelWidth = 300.0;
+    public const double MaxRightPanelWidth = 440.0;
+    public const double MinLeftWorkspaceWidth = 460.0;
+    public const double SplitterWidth = 6.0;
+    public const double DefaultPreviewSplitRatio = 1.15;
+    public const double MinPreviewSplitRatio = 0.35;
+    public const double MaxPreviewSplitRatio = 3.0;
+
+    public static NormalizedWindowLayout NormalizeWindowLayout(
+        AppSettings settings,
+        double workAreaWidth,
+        double workAreaHeight)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        double safeWorkW = double.IsFinite(workAreaWidth) && workAreaWidth > 0 ? workAreaWidth : 1920.0;
+        double safeWorkH = double.IsFinite(workAreaHeight) && workAreaHeight > 0 ? workAreaHeight : 1080.0;
+
+        double maxW = Math.Max(MinWindowWidth, safeWorkW - 24.0);
+        double maxH = Math.Max(MinWindowHeight, safeWorkH - 24.0);
+
+        double rawW = settings.WindowWidth is double ww && double.IsFinite(ww) && ww > 0 ? ww : DefaultWindowWidth;
+        double rawH = settings.WindowHeight is double wh && double.IsFinite(wh) && wh > 0 ? wh : DefaultWindowHeight;
+
+        double clampedW = Math.Clamp(rawW, MinWindowWidth, maxW);
+        double clampedH = Math.Clamp(rawH, MinWindowHeight, maxH);
+
+        double rawRight = double.IsFinite(settings.RightPanelWidth) && settings.RightPanelWidth > 0
+            ? settings.RightPanelWidth
+            : DefaultRightPanelWidth;
+        double maxAllowedRight = Math.Min(MaxRightPanelWidth, Math.Max(MinRightPanelWidth, clampedW - MinLeftWorkspaceWidth - SplitterWidth));
+        double clampedRight = Math.Clamp(rawRight, MinRightPanelWidth, maxAllowedRight);
+
+        double rawRatio = double.IsFinite(settings.PreviewSplitRatio) && settings.PreviewSplitRatio > 0
+            ? settings.PreviewSplitRatio
+            : DefaultPreviewSplitRatio;
+        double clampedRatio = Math.Clamp(rawRatio, MinPreviewSplitRatio, MaxPreviewSplitRatio);
+
+        return new NormalizedWindowLayout(clampedW, clampedH, settings.WindowMaximized, clampedRight, clampedRatio);
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,

@@ -83,10 +83,13 @@ public sealed class ImageCompareView : Control
     private static readonly IPen DividerDarkPen = new Pen(new SolidColorBrush(Color.Parse("#AA000000")), 3.0);
     private static readonly IPen DividerLightPen = new Pen(Brushes.White, 1.5);
     private static readonly IPen SideSeparatorPen = new Pen(new SolidColorBrush(Color.Parse("#88FFFFFF")), 1.0);
+    private static readonly Cursor SplitCursor = new(StandardCursorType.SizeWestEast);
+    private static readonly Cursor PanCursor = new(StandardCursorType.Hand);
 
     private Vector _panOffset;
     private bool _draggingDivider;
     private bool _draggingPan;
+    private bool _hoveringDivider;
     private Point _lastPointerPos;
 
     static ImageCompareView()
@@ -309,13 +312,34 @@ public sealed class ImageCompareView : Control
 
         if (BeforeBitmap is not null)
         {
-            Cursor = ViewMode == CompareViewMode.Split && IsNearDivider(pos.X)
-                ? new Cursor(StandardCursorType.SizeWestEast)
-                : new Cursor(StandardCursorType.Hand);
+            bool nearDivider = ViewMode == CompareViewMode.Split && IsNearDivider(pos.X);
+            if (_hoveringDivider != nearDivider)
+            {
+                _hoveringDivider = nearDivider;
+                InvalidateVisual();
+            }
+
+            Cursor = nearDivider ? SplitCursor : PanCursor;
         }
         else
         {
+            if (_hoveringDivider)
+            {
+                _hoveringDivider = false;
+                InvalidateVisual();
+            }
+
             Cursor = Cursor.Default;
+        }
+    }
+
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e);
+        if (_hoveringDivider)
+        {
+            _hoveringDivider = false;
+            InvalidateVisual();
         }
     }
 
@@ -458,19 +482,79 @@ public sealed class ImageCompareView : Control
             }
         }
 
-        // Divider line + handle grip
+        // Divider line + handle grip (vector triangles + SystemAccentColor hover/drag feedback)
+        bool highlightDivider = _hoveringDivider || _draggingDivider;
+        Color accentColor = ResolveSystemAccentColor();
+        IPen activeLinePen = highlightDivider
+            ? new Pen(new SolidColorBrush(accentColor), 2.0)
+            : DividerLightPen;
+
         Point top = new(splitX, 0);
         Point bottom = new(splitX, bounds.Height);
         context.DrawLine(DividerDarkPen, top, bottom);
-        context.DrawLine(DividerLightPen, top, bottom);
+        context.DrawLine(activeLinePen, top, bottom);
 
         double midY = bounds.Height * 0.5;
-        Rect pillRect = new(splitX - 15, midY - 12, 30, 24);
-        context.DrawRectangle(PillBackground, DividerLightPen, pillRect, 12, 12);
-        DrawCenteredText(context, "◀ ▶", pillRect, 10, PillTextBrush);
+        Rect pillRect = new(splitX - 16, midY - 12, 32, 24);
+        IBrush handleBg = highlightDivider
+            ? new SolidColorBrush(Color.FromArgb(220, accentColor.R, accentColor.G, accentColor.B))
+            : PillBackground;
+        IPen handleBorder = highlightDivider
+            ? new Pen(Brushes.White, 1.5)
+            : DividerLightPen;
+        context.DrawRectangle(handleBg, handleBorder, pillRect, 12, 12);
+        DrawSplitHandleArrows(context, pillRect);
 
         DrawCornerPill(context, BeforeLabel, new Point(10, 10), alignRight: false, bounds);
         DrawCornerPill(context, AfterLabel, new Point(bounds.Width - 10, 10), alignRight: true, bounds);
+    }
+
+    private static Color ResolveSystemAccentColor()
+    {
+        if (Application.Current?.TryGetResource("SystemAccentColor", Application.Current.ActualThemeVariant, out object? res) == true)
+        {
+            if (res is Color color)
+            {
+                return color;
+            }
+
+            if (res is ISolidColorBrush brush)
+            {
+                return brush.Color;
+            }
+        }
+
+        return Color.Parse("#FF0078D4");
+    }
+
+    private static void DrawSplitHandleArrows(DrawingContext context, Rect pillRect)
+    {
+        double cy = pillRect.Center.Y;
+        double cx = pillRect.Center.X;
+        double halfH = 4.0;
+
+        // Left triangle
+        var leftArrow = new StreamGeometry();
+        using (var ctx = leftArrow.Open())
+        {
+            ctx.BeginFigure(new Point(cx - 8.5, cy), isFilled: true);
+            ctx.LineTo(new Point(cx - 3.5, cy - halfH));
+            ctx.LineTo(new Point(cx - 3.5, cy + halfH));
+            ctx.EndFigure(isClosed: true);
+        }
+
+        // Right triangle
+        var rightArrow = new StreamGeometry();
+        using (var ctx = rightArrow.Open())
+        {
+            ctx.BeginFigure(new Point(cx + 8.5, cy), isFilled: true);
+            ctx.LineTo(new Point(cx + 3.5, cy - halfH));
+            ctx.LineTo(new Point(cx + 3.5, cy + halfH));
+            ctx.EndFigure(isClosed: true);
+        }
+
+        context.DrawGeometry(PillTextBrush, null, leftArrow);
+        context.DrawGeometry(PillTextBrush, null, rightArrow);
     }
 
     private void RenderSideBySide(DrawingContext context, Rect bounds, Bitmap before, Bitmap after)
@@ -522,7 +606,7 @@ public sealed class ImageCompareView : Control
 
         DrawCornerPill(
             context,
-            AppStrings.Current.T("差分ヒートマップ（暗いほど一致 / 明るいほど差あり）", "Diff Heatmap (darker = match / brighter = diff)"),
+            AppStrings.Current.Get("preview.diff_banner"),
             new Point(10, 10),
             alignRight: false,
             bounds);
@@ -543,7 +627,7 @@ public sealed class ImageCompareView : Control
 
         DrawCornerPill(
             context,
-            AppStrings.Current.T("元画像（Space キー比較中）", "Original (holding Space)"),
+            AppStrings.Current.Get("preview.original_overlay"),
             new Point(10, 10),
             alignRight: false,
             bounds);
@@ -565,6 +649,11 @@ public sealed class ImageCompareView : Control
         return new Rect(center.X - w * 0.5, center.Y - h * 0.5, w, h);
     }
 
+    private static Typeface GetLocalizedTypeface()
+    {
+        return new Typeface(FontFamily.Parse(AppStrings.Current.FontFamilyName));
+    }
+
     private static void DrawCornerPill(DrawingContext context, string text, Point anchor, bool alignRight, Rect clipArea)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -572,17 +661,21 @@ public sealed class ImageCompareView : Control
             return;
         }
 
+        double maxTextW = Math.Max(80.0, clipArea.Width - 36.0);
         var ft = new FormattedText(
             text,
-            CultureInfo.CurrentUICulture,
+            AppStrings.Current.ResolvedCulture,
             FlowDirection.LeftToRight,
-            Typeface.Default,
-            11.5,
-            PillTextBrush);
+            GetLocalizedTypeface(),
+            12.0,
+            PillTextBrush)
+        {
+            MaxTextWidth = maxTextW,
+        };
 
-        double padX = 8;
-        double padY = 4;
-        double pillW = ft.Width + padX * 2;
+        double padX = 9;
+        double padY = 5;
+        double pillW = Math.Min(clipArea.Width - 12.0, ft.Width + padX * 2);
         double pillH = ft.Height + padY * 2;
         double x = alignRight ? anchor.X - pillW : anchor.X;
         double y = anchor.Y;
@@ -590,6 +683,11 @@ public sealed class ImageCompareView : Control
         if (x + pillW > clipArea.Right - 4)
         {
             x = Math.Max(clipArea.Left + 4, clipArea.Right - pillW - 4);
+        }
+
+        if (x < clipArea.Left + 4)
+        {
+            x = clipArea.Left + 4;
         }
 
         var rect = new Rect(x, y, pillW, pillH);
@@ -601,9 +699,9 @@ public sealed class ImageCompareView : Control
     {
         var ft = new FormattedText(
             text,
-            CultureInfo.CurrentUICulture,
+            AppStrings.Current.ResolvedCulture,
             FlowDirection.LeftToRight,
-            Typeface.Default,
+            GetLocalizedTypeface(),
             fontSize,
             brush);
 
@@ -615,14 +713,35 @@ public sealed class ImageCompareView : Control
 
     private static void DrawEmptyMessage(DrawingContext context, Rect bounds)
     {
-        var bgRect = new Rect(bounds.Center.X - 210, bounds.Center.Y - 22, 420, 44);
+        string message = AppStrings.Current.Get("preview.empty_canvas");
+        double maxTextW = Math.Max(140.0, bounds.Width - 64.0);
+        var ft = new FormattedText(
+            message,
+            AppStrings.Current.ResolvedCulture,
+            FlowDirection.LeftToRight,
+            GetLocalizedTypeface(),
+            13.0,
+            EmptyTextBrush)
+        {
+            MaxTextWidth = maxTextW,
+            TextAlignment = TextAlignment.Center,
+        };
+
+        double padX = 18.0;
+        double padY = 12.0;
+        double pillW = Math.Min(bounds.Width - 24.0, ft.Width + padX * 2);
+        double pillH = Math.Min(bounds.Height - 24.0, ft.Height + padY * 2);
+        var bgRect = new Rect(
+            bounds.Center.X - pillW * 0.5,
+            bounds.Center.Y - pillH * 0.5,
+            pillW,
+            pillH);
+
         context.DrawRectangle(PillBackground, null, bgRect, 10, 10);
-        DrawCenteredText(
-            context,
-            AppStrings.Current.T("キューから画像を選択すると前後比較プレビューを表示します", "Select an image from the queue for live comparison"),
-            bgRect,
-            13,
-            EmptyTextBrush);
+        Point textOrigin = new(
+            bgRect.Center.X - maxTextW * 0.5,
+            bgRect.Center.Y - ft.Height * 0.5);
+        context.DrawText(ft, textOrigin);
     }
 
     private static DrawingBrush BuildCheckerBrush()

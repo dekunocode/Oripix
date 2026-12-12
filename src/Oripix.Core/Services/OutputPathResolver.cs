@@ -75,7 +75,7 @@ public static class OutputPathResolver
     {
         if (string.IsNullOrWhiteSpace(options.OutputDirectory))
         {
-            throw new InvalidOperationException(AppStrings.Current.T("出力先フォルダが指定されていません。", "Output folder is not specified."));
+            throw new InvalidOperationException(AppStrings.Current.Get("error.output_folder_not_specified"));
         }
 
         string outRoot = Path.GetFullPath(options.OutputDirectory);

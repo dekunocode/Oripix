@@ -32,4 +32,5 @@ public sealed record BatchItemResult
     public NativeDecisionFlags DecisionFlags { get; init; }
     public TimeSpan Elapsed { get; init; }
     public string? ErrorMessage { get; init; }
+    public string? ErrorKey { get; init; }
 }

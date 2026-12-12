@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Oripix.Core.Tests;
 
+[Collection("Localization")]
 public sealed class AppSettingsServiceTests : IDisposable
 {
     private readonly string _tempDir = Path.Combine(

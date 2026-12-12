@@ -76,7 +76,21 @@ public sealed class BatchCompressionService
                     OriginalBytes = item.OriginalSizeBytes,
                     OutputBytes = item.OriginalSizeBytes,
                     Elapsed = sw.Elapsed,
-                    ErrorMessage = AppStrings.Current.T("キャンセルされました。", "Cancelled."),
+                    ErrorMessage = AppStrings.Current.Get("error.cancelled"),
+                    ErrorKey = "error.cancelled",
+                };
+            }
+            catch (InvalidOperationException ex) when (string.Equals(ex.Message, AppStrings.Current.Get("error.output_folder_not_specified"), StringComparison.Ordinal))
+            {
+                result = new BatchItemResult
+                {
+                    SourcePath = item.FullPath,
+                    Status = NativeStatusCode.ErrInvalidArg,
+                    OriginalBytes = item.OriginalSizeBytes,
+                    OutputBytes = item.OriginalSizeBytes,
+                    Elapsed = sw.Elapsed,
+                    ErrorMessage = ex.Message,
+                    ErrorKey = "error.output_folder_not_specified",
                 };
             }
             catch (Exception ex)
@@ -114,7 +128,8 @@ public sealed class BatchCompressionService
                 OriginalBytes = item.OriginalSizeBytes,
                 OutputBytes = item.OriginalSizeBytes,
                 Elapsed = sw.Elapsed,
-                ErrorMessage = AppStrings.Current.T("元ファイルが見つかりません。", "Source file not found."),
+                ErrorMessage = AppStrings.Current.Get("error.source_not_found"),
+                ErrorKey = "error.source_not_found",
             };
         }
 

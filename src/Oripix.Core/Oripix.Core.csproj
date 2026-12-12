@@ -17,6 +17,10 @@
   </Target>
 
   <ItemGroup>
+    <EmbeddedResource Include="Localization\Resources\*.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Content Include="$(RustDllPath)">
       <Link>oripix_core.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

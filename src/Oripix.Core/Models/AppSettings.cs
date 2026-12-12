@@ -45,4 +45,11 @@ public sealed record AppSettings
     public bool IsPreviewOpen { get; init; } = true;
     public int PreviewViewModeIndex { get; init; }
     public int PreviewBackdropIndex { get; init; }
+
+    // Window & Layout Persistence
+    public double? WindowWidth { get; init; }
+    public double? WindowHeight { get; init; }
+    public bool WindowMaximized { get; init; }
+    public double RightPanelWidth { get; init; } = 340.0;
+    public double PreviewSplitRatio { get; init; } = 1.15;
 }

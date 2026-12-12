@@ -1,3 +1,4 @@
+using System.Globalization;
 using Oripix.Core.Interop;
 using Oripix.Core.Localization;
 
@@ -23,8 +24,8 @@ public static class FormattingHelper
         }
 
         return unitIndex == 0
-            ? $"{bytes:N0} B"
-            : $"{value:0.##} {units[unitIndex]}";
+            ? string.Format(CultureInfo.InvariantCulture, "{0:N0} B", bytes)
+            : string.Format(CultureInfo.InvariantCulture, "{0:0.##} {1}", value, units[unitIndex]);
     }
 
     public static string FormatSavingsPercent(long originalBytes, long outputBytes)
@@ -36,8 +37,8 @@ public static class FormattingHelper
 
         double ratio = (double)(originalBytes - outputBytes) / originalBytes * 100.0;
         return ratio >= 0
-            ? $"-{ratio:0.0}%"
-            : $"+{Math.Abs(ratio):0.0}%";
+            ? string.Format(CultureInfo.InvariantCulture, "-{0:0.0}%", ratio)
+            : string.Format(CultureInfo.InvariantCulture, "+{0:0.0}%", Math.Abs(ratio));
     }
 
     public static string FormatPerceptualQualityLabel(float ssim2)
@@ -45,19 +46,18 @@ public static class FormattingHelper
         AppStrings loc = AppStrings.Current;
         if (ssim2 >= 99.9f)
         {
-            return loc.T("完全可逆 (100)", "Lossless (100)");
+            return loc.Get("quality.lossless_100");
         }
 
         string tier = ssim2 switch
         {
-            >= 88.0f => loc.T("ほぼ無劣化", "Near Lossless"),
-            >= 80.0f => loc.T("高画質", "High Quality"),
-            >= 72.0f => loc.T("標準", "Balanced"),
-            _ => loc.T("軽量", "Compact"),
+            >= 88.0f => loc.Get("quality.tier_near_lossless"),
+            >= 80.0f => loc.Get("quality.tier_high"),
+            >= 72.0f => loc.Get("quality.tier_balanced"),
+            _ => loc.Get("quality.tier_compact"),
         };
-        return loc.IsEnglish
-            ? $"Quality {ssim2:0.0} ({tier})"
-            : $"視覚品質 {ssim2:0.0} ({tier})";
+
+        return loc.Format("quality.score_label", ssim2, tier);
     }
 
     public static string FormatDecisionSummary(
@@ -65,7 +65,8 @@ public static class FormattingHelper
         float? selectedQuality,
         ushort selectedColors,
         ushort paletteColors,
-        NativeDecisionFlags flags)
+        NativeDecisionFlags flags,
+        bool includePrefix = true)
     {
         if (!flags.HasFlag(NativeDecisionFlags.SmartUsed))
         {
@@ -73,61 +74,78 @@ public static class FormattingHelper
         }
 
         AppStrings loc = AppStrings.Current;
-        string prefix = flags.HasFlag(NativeDecisionFlags.FormatAutoSelected)
-            ? loc.T("最適形式", "Best Format")
-            : flags.HasFlag(NativeDecisionFlags.FastPreviewEstimate)
-                ? loc.T("推定", "Est.")
-                : loc.T("自動", "Auto");
+        string body = FormatDecisionBody(loc, fmt, selectedQuality, selectedColors, paletteColors, flags);
+        if (!includePrefix)
+        {
+            return body;
+        }
 
+        string prefix = flags.HasFlag(NativeDecisionFlags.FormatAutoSelected)
+            ? loc.Get("decision.prefix_best")
+            : flags.HasFlag(NativeDecisionFlags.FastPreviewEstimate)
+                ? loc.Get("decision.prefix_est")
+                : loc.Get("decision.prefix_auto");
+
+        return loc.Format("decision.with_prefix", prefix, body);
+    }
+
+    private static string FormatDecisionBody(
+        AppStrings loc,
+        NativeImageFormat fmt,
+        float? selectedQuality,
+        ushort selectedColors,
+        ushort paletteColors,
+        NativeDecisionFlags flags)
+    {
         if (fmt == NativeImageFormat.Png)
         {
             if (flags.HasFlag(NativeDecisionFlags.PngLowColorsLossless))
             {
-                return loc.T($"{prefix}: PNG 可逆 (256色以下)", $"{prefix}: PNG Lossless (<=256 colors)");
+                return loc.Get("decision.png_low_colors");
             }
 
             if (flags.HasFlag(NativeDecisionFlags.PngFallbackLosslessQuality))
             {
-                return loc.T($"{prefix}: PNG 可逆保護 (画質維持)", $"{prefix}: PNG Lossless Guard");
+                return loc.Get("decision.png_lossless_guard");
             }
 
             ushort colors = selectedColors > 0 ? selectedColors : paletteColors;
             if (colors > 0)
             {
                 return flags.HasFlag(NativeDecisionFlags.TextGuardApplied)
-                    ? loc.T($"{prefix}: PNG {colors}色 (文字保護)", $"{prefix}: PNG {colors} colors (Text Guard)")
-                    : loc.T($"{prefix}: PNG {colors}色", $"{prefix}: PNG {colors} colors");
+                    ? loc.Format("decision.png_colors_text_guard", colors)
+                    : loc.Format("decision.png_colors", colors);
             }
 
-            return loc.T($"{prefix}: PNG 可逆", $"{prefix}: PNG Lossless");
+            return loc.Get("decision.png_lossless");
         }
 
         if (fmt == NativeImageFormat.WebP)
         {
             if (flags.HasFlag(NativeDecisionFlags.WebPChoseLossless))
             {
-                return loc.T($"{prefix}: WebP 可逆選択", $"{prefix}: WebP Lossless");
+                return loc.Get("decision.webp_lossless");
             }
 
             if (selectedQuality is float q)
             {
-                return $"{prefix}: WebP Q{q:0}";
+                return loc.Format("decision.webp_quality", q);
             }
         }
 
         if (fmt == NativeImageFormat.Jpeg && selectedQuality is float jq)
         {
             return flags.HasFlag(NativeDecisionFlags.TextGuardApplied)
-                ? loc.T($"{prefix}: JPEG Q{jq:0} (文字保護 4:4:4)", $"{prefix}: JPEG Q{jq:0} (Text Guard 4:4:4)")
-                : $"{prefix}: JPEG Q{jq:0}";
+                ? loc.Format("decision.jpeg_quality_text_guard", jq)
+                : loc.Format("decision.jpeg_quality", jq);
         }
 
         if (fmt == NativeImageFormat.Tiff)
         {
-            return loc.T($"{prefix}: TIFF 可逆", $"{prefix}: TIFF Lossless");
+            return loc.Get("decision.tiff_lossless");
         }
 
-        return loc.T($"{prefix}: 最適化済み", $"{prefix}: Optimized");
+        return loc.Get("decision.optimized");
     }
 
     public static string FormatQueueDecisionTag(
@@ -147,28 +165,76 @@ public static class FormattingHelper
         string core = fmt switch
         {
             NativeImageFormat.Png when flags.HasFlag(NativeDecisionFlags.PngLowColorsLossless) =>
-                autoFmt ? loc.T("→PNG 可逆", "→PNG Lossless") : loc.T("256色以下可逆", "<=256c Lossless"),
+                autoFmt ? loc.Get("decision.queue_auto_png_lossless") : loc.Get("decision.queue_png_low_colors"),
             NativeImageFormat.Png when flags.HasFlag(NativeDecisionFlags.PngFallbackLosslessQuality) =>
-                autoFmt ? loc.T("→PNG 可逆", "→PNG Lossless") : loc.T("可逆保護", "Lossless Guard"),
+                autoFmt ? loc.Get("decision.queue_auto_png_lossless") : loc.Get("decision.queue_lossless_guard"),
             NativeImageFormat.Png when selectedColors > 0 =>
-                autoFmt ? loc.T($"→PNG {selectedColors}色", $"→PNG {selectedColors}c") : loc.T($"{selectedColors}色", $"{selectedColors}c"),
+                autoFmt
+                    ? loc.Format("decision.queue_auto_png_colors", selectedColors)
+                    : loc.Format("decision.queue_png_colors", selectedColors),
             NativeImageFormat.WebP when flags.HasFlag(NativeDecisionFlags.WebPChoseLossless) =>
-                autoFmt ? loc.T("→WebP可逆", "→WebP Lossless") : loc.T("WebP可逆", "WebP Lossless"),
+                autoFmt ? loc.Get("decision.queue_auto_webp_lossless") : loc.Get("decision.queue_webp_lossless"),
             NativeImageFormat.WebP when selectedQuality is float wq =>
-                autoFmt ? $"→WebP Q{wq:0}" : $"Q{wq:0}",
+                autoFmt
+                    ? string.Format(CultureInfo.InvariantCulture, "→WebP Q{0:0}", wq)
+                    : string.Format(CultureInfo.InvariantCulture, "Q{0:0}", wq),
             NativeImageFormat.Jpeg when selectedQuality is float jq =>
-                autoFmt ? $"→JPG Q{jq:0}" : $"Q{jq:0}",
+                autoFmt
+                    ? string.Format(CultureInfo.InvariantCulture, "→JPG Q{0:0}", jq)
+                    : string.Format(CultureInfo.InvariantCulture, "Q{0:0}", jq),
             _ => string.Empty,
         };
 
         if (achievedSsim2 is float ssim2)
         {
             string qText = ssim2 >= 99.9f
-                ? loc.T("品質100", "Q100")
-                : loc.T($"品質{ssim2:0}", $"Score {ssim2:0}");
+                ? loc.Get("decision.queue_score_100")
+                : loc.Format("decision.queue_score", ssim2);
             return string.IsNullOrEmpty(core) ? qText : $"{core} · {qText}";
         }
 
         return core;
+    }
+
+    public static string? GetErrorKeyForStatus(NativeStatusCode status) => status switch
+    {
+        NativeStatusCode.ErrInvalidArg => "error.native.invalid_arg",
+        NativeStatusCode.ErrUnsupportedFormat => "error.native.unsupported_format",
+        NativeStatusCode.ErrDecodeFailed => "error.native.decode_failed",
+        NativeStatusCode.ErrEncodeFailed => "error.native.encode_failed",
+        NativeStatusCode.ErrCancelled => "error.cancelled",
+        NativeStatusCode.ErrAbiMismatch => "error.native.abi_mismatch",
+        NativeStatusCode.ErrInternalPanic => "error.native.internal_panic",
+        _ => null,
+    };
+
+    public static string FormatErrorMessage(
+        NativeStatusCode status,
+        string? errorKey = null,
+        string? rawDetail = null)
+    {
+        AppStrings loc = AppStrings.Current;
+        string? resolvedKey = !string.IsNullOrWhiteSpace(errorKey)
+            ? errorKey
+            : GetErrorKeyForStatus(status);
+
+        if (string.IsNullOrWhiteSpace(resolvedKey))
+        {
+            return rawDetail ?? string.Empty;
+        }
+
+        string localized = loc.Get(resolvedKey);
+        if (!string.IsNullOrWhiteSpace(errorKey) || status == NativeStatusCode.ErrCancelled)
+        {
+            return localized;
+        }
+
+        if (string.IsNullOrWhiteSpace(rawDetail)
+            || string.Equals(rawDetail.Trim(), localized.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return localized;
+        }
+
+        return loc.Format("error.with_detail", localized, rawDetail.Trim());
     }
 }
