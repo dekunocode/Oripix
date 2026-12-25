@@ -55,7 +55,7 @@ pub fn analyze_frame(frame: &DecodedFrame) -> ImageAnalysis {
     }
 
     let mut colors: HashSet<u32> = HashSet::with_capacity(260);
-    for px in frame.rgba.chunks_exact(4) {
+    for px in frame.rgba.as_chunks::<4>().0 {
         let packed = u32::from_le_bytes([px[0], px[1], px[2], px[3]]);
         colors.insert(packed);
         if colors.len() >= 257 {
@@ -337,7 +337,7 @@ fn extract_tile_rgb(rgba: &[u8], img_width: u32, rect: TileRect, bg_val: u8) -> 
         let y = rect.y as usize + row;
         let start = (y * w + rect.x as usize) * 4;
         let slice = &rgba[start..start + tw * 4];
-        for px in slice.chunks_exact(4) {
+        for px in slice.as_chunks::<4>().0 {
             let a = u16::from(px[3]);
             if a == 255 {
                 rgb.extend_from_slice(&[px[0], px[1], px[2]]);
@@ -365,7 +365,7 @@ fn extract_tile_alpha(rgba: &[u8], img_width: u32, rect: TileRect) -> Vec<u8> {
         let y = rect.y as usize + row;
         let start = (y * w + rect.x as usize) * 4;
         let slice = &rgba[start..start + tw * 4];
-        for px in slice.chunks_exact(4) {
+        for px in slice.as_chunks::<4>().0 {
             alpha.push(px[3]);
         }
     }

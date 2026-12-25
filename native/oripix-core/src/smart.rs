@@ -75,6 +75,7 @@ fn resolve_quality_bounds(req: &CompressRequest, effective_target: f32) -> (f32,
     (q_low, q_high)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_success_result(
     input_len: usize,
     output: Vec<u8>,
@@ -1377,7 +1378,7 @@ mod tests {
 
         // 2. Transparent RGBA PNG -> must NOT choose JPEG
         let mut alpha_rgba = photo.rgba;
-        for (idx, px) in alpha_rgba.chunks_exact_mut(4).enumerate() {
+        for (idx, px) in alpha_rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             px[3] = ((idx * 17) % 220 + 20) as u8;
         }
         let alpha_png = encode_png_from_rgba(96, 96, &alpha_rgba);

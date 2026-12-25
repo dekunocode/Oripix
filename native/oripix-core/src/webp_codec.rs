@@ -203,7 +203,7 @@ pub fn decode_webp_to_frame(bytes: &[u8]) -> Result<DecodedFrame, String> {
         PixelLayout::Rgba => (raw.to_vec(), ColorTypeCode::Rgba),
         PixelLayout::Rgb => {
             let mut out = Vec::with_capacity((width * height * 4) as usize);
-            for px in raw.chunks_exact(3) {
+            for px in raw.as_chunks::<3>().0 {
                 out.extend_from_slice(&[px[0], px[1], px[2], 255]);
             }
             (out, ColorTypeCode::Rgb)
@@ -242,7 +242,7 @@ pub fn encode_frame_to_webp(
         mem.to_vec()
     } else {
         let mut rgb = Vec::with_capacity((frame.width * frame.height * 3) as usize);
-        for px in frame.rgba.chunks_exact(4) {
+        for px in frame.rgba.as_chunks::<4>().0 {
             rgb.extend_from_slice(&[px[0], px[1], px[2]]);
         }
         let encoder = Encoder::from_rgb(&rgb, frame.width, frame.height);

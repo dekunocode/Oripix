@@ -455,7 +455,7 @@ mod tests {
             for x in 0..w {
                 let r = ((x * 255) / w.max(1)) as u8;
                 let g = ((y * 255) / h.max(1)) as u8;
-                let b = (((x * 13 + y * 7) % 256)) as u8;
+                let b = ((x * 13 + y * 7) % 256) as u8;
                 let a = if with_alpha { (((x + y) * 3) % 256).max(32) as u8 } else { 255 };
                 rgba.extend_from_slice(&[r, g, b, a]);
             }
@@ -525,9 +525,9 @@ mod tests {
         for y in 0..h {
             for x in 0..w {
                 let n = ((x.wrapping_mul(73856093) ^ y.wrapping_mul(19349663)) >> 16) & 0xFF;
-                let r = (((x * 2 + n) % 256)) as u8;
-                let g = (((y * 2 + (n >> 1)) % 256)) as u8;
-                let b = (((x ^ y ^ n) % 256)) as u8;
+                let r = ((x * 2 + n) % 256) as u8;
+                let g = ((y * 2 + (n >> 1)) % 256) as u8;
+                let b = ((x ^ y ^ n) % 256) as u8;
                 let a = (128 + (n % 127)) as u8;
                 rgba.extend_from_slice(&[r, g, b, a]);
             }
@@ -570,7 +570,7 @@ mod tests {
         let mut raw_tif = Cursor::new(Vec::new());
         {
             let mut enc = tiff::encoder::TiffEncoder::new(&mut raw_tif).unwrap();
-            let rgb1: Vec<u8> = frame1.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+            let rgb1: Vec<u8> = frame1.rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
             enc.write_image::<tiff::encoder::colortype::RGB8>(64, 64, &rgb1).unwrap();
             enc.write_image::<tiff::encoder::colortype::RGBA8>(48, 48, &frame2.rgba).unwrap();
         }

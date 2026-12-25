@@ -1,5 +1,5 @@
 [workspace]
-members = ["oripix-core", "oripix-ffi"]
+members = ["oripix-core", "oripix-ffi", "oripix-app"]
 resolver = "2"
 
 [workspace.package]

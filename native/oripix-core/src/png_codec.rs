@@ -92,6 +92,7 @@ pub(crate) fn indexed_to_rgba(palette: &[RGBA8], indices: &[u8]) -> Vec<u8> {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn encode_indexed_to_png_bytes(
     width: u32,
     height: u32,
@@ -344,7 +345,7 @@ fn expand_to_rgba8(
                 return Err("Unexpected short RGB pixel buffer".to_string());
             }
             let mut rgba = Vec::with_capacity(expected_rgba);
-            for chunk in pixels[..expected].chunks_exact(3) {
+            for chunk in pixels[..expected].as_chunks::<3>().0 {
                 rgba.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
             }
             Ok(rgba)
@@ -365,7 +366,7 @@ fn expand_to_rgba8(
                 return Err("Unexpected short GrayscaleAlpha pixel buffer".to_string());
             }
             let mut rgba = Vec::with_capacity(expected_rgba);
-            for chunk in pixels[..expected].chunks_exact(2) {
+            for chunk in pixels[..expected].as_chunks::<2>().0 {
                 rgba.extend_from_slice(&[chunk[0], chunk[0], chunk[0], chunk[1]]);
             }
             Ok(rgba)
@@ -741,7 +742,7 @@ pub fn encode_frame_to_png(
         .map_err(|e| format!("OxiPNG RawImage init failed: {e}"))?
     } else {
         let mut rgb = Vec::with_capacity(width * height * 3);
-        for px in frame.rgba.chunks_exact(4) {
+        for px in frame.rgba.as_chunks::<4>().0 {
             rgb.extend_from_slice(&[px[0], px[1], px[2]]);
         }
         RawImage::new(
@@ -898,7 +899,7 @@ mod tests {
             for y in 0..height {
                 for x in 0..width {
                     let r = (((x * 97 + y * 53) % 256) * 257) as u16;
-                    let g = (((x * 41 ^ y * 83) % 256) * 257) as u16;
+                    let g = ((((x * 41) ^ (y * 83)) % 256) * 257) as u16;
                     let b = (((x * y + x * 19 + y * 13) % 256) * 257) as u16;
                     data.extend_from_slice(&r.to_be_bytes());
                     data.extend_from_slice(&g.to_be_bytes());

@@ -59,7 +59,7 @@ fn decode_current_tiff_page(
         (TiffColorType::RGB(8), DecodingResult::U8(buf)) => {
             let src = ensure_slice(&buf, pixel_count * 3)?;
             let mut out = Vec::with_capacity(pixel_count * 4);
-            for px in src.chunks_exact(3) {
+            for px in src.as_chunks::<3>().0 {
                 out.extend_from_slice(&[px[0], px[1], px[2], 255]);
             }
             (ColorTypeCode::Rgb, out)
@@ -75,7 +75,7 @@ fn decode_current_tiff_page(
         (TiffColorType::GrayA(8), DecodingResult::U8(buf)) => {
             let src = ensure_slice(&buf, pixel_count * 2)?;
             let mut out = Vec::with_capacity(pixel_count * 4);
-            for px in src.chunks_exact(2) {
+            for px in src.as_chunks::<2>().0 {
                 out.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
             }
             (ColorTypeCode::GrayscaleAlpha, out)
@@ -83,7 +83,7 @@ fn decode_current_tiff_page(
         (TiffColorType::CMYK(8), DecodingResult::U8(buf)) => {
             let src = ensure_slice(&buf, pixel_count * 4)?;
             let mut out = Vec::with_capacity(pixel_count * 4);
-            for px in src.chunks_exact(4) {
+            for px in src.as_chunks::<4>().0 {
                 let c = f32::from(px[0]) / 255.0;
                 let m = f32::from(px[1]) / 255.0;
                 let y = f32::from(px[2]) / 255.0;
@@ -110,7 +110,7 @@ fn decode_current_tiff_page(
                 return Err("Short 16-bit TIFF RGB buffer".to_string());
             }
             let mut out = Vec::with_capacity(pixel_count * 4);
-            for px in buf[..pixel_count * 3].chunks_exact(3) {
+            for px in buf[..pixel_count * 3].as_chunks::<3>().0 {
                 out.extend_from_slice(&[(px[0] >> 8) as u8, (px[1] >> 8) as u8, (px[2] >> 8) as u8, 255]);
             }
             (ColorTypeCode::Rgb, out)
@@ -131,7 +131,7 @@ fn decode_current_tiff_page(
                 return Err("Short 16-bit TIFF GrayA buffer".to_string());
             }
             let mut out = Vec::with_capacity(pixel_count * 4);
-            for px in buf[..pixel_count * 2].chunks_exact(2) {
+            for px in buf[..pixel_count * 2].as_chunks::<2>().0 {
                 let g = (px[0] >> 8) as u8;
                 let a = (px[1] >> 8) as u8;
                 out.extend_from_slice(&[g, g, g, a]);
@@ -187,7 +187,7 @@ fn write_tiff_page<W: std::io::Write + std::io::Seek>(
             .map_err(|e| format!("TIFF RGBA encode error: {e}"))
     } else {
         let mut rgb = Vec::with_capacity((frame.width * frame.height * 3) as usize);
-        for px in frame.rgba.chunks_exact(4) {
+        for px in frame.rgba.as_chunks::<4>().0 {
             rgb.extend_from_slice(&[px[0], px[1], px[2]]);
         }
         encoder
@@ -210,7 +210,7 @@ pub fn encode_frame_to_tiff(frame: &DecodedFrame, opts: TiffOptions) -> Result<V
                 .map_err(|e| format!("TIFF RGBA encode error: {e}"))?;
         } else {
             let mut rgb = Vec::with_capacity((frame.width * frame.height * 3) as usize);
-            for px in frame.rgba.chunks_exact(4) {
+            for px in frame.rgba.as_chunks::<4>().0 {
                 rgb.extend_from_slice(&[px[0], px[1], px[2]]);
             }
             encoder
@@ -290,7 +290,7 @@ pub fn compress_tiff(input: &[u8], req: &CompressRequest) -> CompressResult {
         }
     }
 
-    drop(encoder);
+    let _ = encoder;
     let output = out_cursor.into_inner();
     let (width, height, orig_ct, has_alpha) = first_meta.unwrap_or((0, 0, ColorTypeCode::Unknown, false));
 

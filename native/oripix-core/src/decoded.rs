@@ -53,7 +53,7 @@ pub fn detect_format_from_bytes(bytes: &[u8]) -> Option<ImageFormat> {
 
 pub fn rgba_to_rgb_on_white(rgba: &[u8]) -> Vec<u8> {
     let mut rgb = Vec::with_capacity((rgba.len() / 4) * 3);
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         let a = u16::from(px[3]);
         if a == 255 {
             rgb.extend_from_slice(&[px[0], px[1], px[2]]);
@@ -71,7 +71,7 @@ pub fn rgba_to_rgb_on_white(rgba: &[u8]) -> Vec<u8> {
 }
 
 pub fn has_meaningful_alpha(rgba: &[u8]) -> bool {
-    rgba.chunks_exact(4).any(|px| px[3] < 255)
+    rgba.as_chunks::<4>().0.iter().any(|px| px[3] < 255)
 }
 
 pub fn is_animated_gif(bytes: &[u8]) -> bool {
