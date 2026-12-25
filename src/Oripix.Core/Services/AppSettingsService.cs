@@ -68,6 +68,12 @@ public static class AppSettingsService
 
     public static string GetDefaultSettingsPath()
     {
+        string? envOverride = Environment.GetEnvironmentVariable("ORIPIX_SETTINGS_PATH");
+        if (!string.IsNullOrWhiteSpace(envOverride))
+        {
+            return envOverride.Trim();
+        }
+
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         return Path.Combine(localAppData, "Oripix", "settings.json");
     }

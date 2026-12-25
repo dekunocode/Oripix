@@ -285,5 +285,17 @@ public sealed class Phase2FeaturesTests : IDisposable
             ConfirmCallCount++;
             return Task.FromResult(NextConfirmResult);
         }
+
+        public Task ShowUpdateDialogAsync(
+            string currentVersion,
+            UpdateReleaseInfo release,
+            Func<bool> isBusyChecker,
+            Func<IProgress<UpdateProgress>, CancellationToken, Task<UpdateApplyResult>> applyUpdateAsync,
+            Action<string?> openOfficialPage,
+            Action requestShutdown) => Task.CompletedTask;
+
+        public void ShutdownApplication()
+        {
+        }
     }
 }

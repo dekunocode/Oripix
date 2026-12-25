@@ -60,12 +60,16 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private CancellationTokenSource? _batchCts;
     private CancellationTokenSource? _previewCts;
+    private CancellationTokenSource? _updateCts;
     private CancellationTokenSource _thumbCts = new();
     private readonly SemaphoreSlim _thumbGate = new(4, 4);
     private bool _applyingPreset;
     private bool _refreshingLocalization;
     private bool _updatingFilters;
     private bool _isInitializing = true;
+    private UpdateReleaseInfo? _availableUpdate;
+    private long _lastUpdateCheckEpoch;
+    private Func<string>? _updateStatusFactory;
     private int _completedCount;
     private int _batchTotalCount;
     private (int ProcessedCount, long OrigSum, long OutSum, TimeSpan Elapsed, int ErrorCount, int CompletedCount, int TotalCount)? _lastBatchStats;
@@ -360,6 +364,32 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(IsZoom400Active))]
     [NotifyPropertyChangedFor(nameof(IsCustomZoomVisible))]
     private bool _previewIsFitToView = true;
+
+    [ObservableProperty]
+    private bool _autoCheckUpdates = true;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
+    private bool _isCheckingForUpdates;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenUpdateDialogCommand))]
+    private bool _isUpdating;
+
+    [ObservableProperty]
+    private bool _hasAvailableUpdate;
+
+    [ObservableProperty]
+    private string _updateBadgeText = string.Empty;
+
+    [ObservableProperty]
+    private string _updateBadgeTooltip = string.Empty;
+
+    [ObservableProperty]
+    private string _updateStatusText = string.Empty;
+
+    public string CurrentAppVersion => AppUpdater.GetCurrentAppVersion();
 
     public bool HasItems => Items.Count > 0;
     public bool IsEmpty => Items.Count == 0;
@@ -658,6 +688,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         UpdateFilterCounts();
         UpdateSummary();
         UpdateEngineBadgeText();
+        RefreshUpdateLocalization();
 
         if (IsBatchSummaryVisible && _lastBatchStats.HasValue)
         {
@@ -734,6 +765,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             SavedWindowMaximized = s.WindowMaximized;
             SavedRightPanelWidth = s.RightPanelWidth;
             SavedPreviewSplitRatio = s.PreviewSplitRatio;
+            AutoCheckUpdates = s.AutoCheckUpdates;
+            _lastUpdateCheckEpoch = s.LastUpdateCheckEpoch;
 
             SetStatus(() => Loc.Get("status.ready"));
             TotalSummaryText = Loc.Get("bottom.no_files");
@@ -792,6 +825,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             WindowMaximized = SavedWindowMaximized,
             RightPanelWidth = SavedRightPanelWidth,
             PreviewSplitRatio = SavedPreviewSplitRatio,
+            AutoCheckUpdates = AutoCheckUpdates,
+            LastUpdateCheckEpoch = _lastUpdateCheckEpoch,
         };
 
         try
@@ -2305,6 +2340,198 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             pct);
     }
 
+    partial void OnAutoCheckUpdatesChanged(bool value)
+    {
+        if (_isInitializing || _refreshingLocalization)
+        {
+            return;
+        }
+
+        SaveSettings();
+    }
+
+    public void StartAutoUpdateCheckIfDue()
+    {
+        if (_disposed || _availableUpdate is not null || IsCheckingForUpdates || IsUpdating)
+        {
+            return;
+        }
+
+        if (!AppUpdater.ShouldRunAutoCheck(AutoCheckUpdates, _lastUpdateCheckEpoch))
+        {
+            return;
+        }
+
+        _ = RunUpdateCheckAsync(isManual: false);
+    }
+
+    public void SetSimulatedUpdateForQa(string version)
+    {
+        string normalized = version.Trim().TrimStart('v', 'V');
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return;
+        }
+
+        ApplyAvailableUpdate(new UpdateReleaseInfo(
+            TagName: $"v{normalized}",
+            Version: normalized,
+            DownloadUrl: AppUpdater.FallbackUrl,
+            ChecksumUrl: null,
+            AssetSha256Digest: null,
+            ReleasePageUrl: AppUpdater.FallbackUrl,
+            AssetSizeBytes: null,
+            ReleaseNotes: string.Empty));
+    }
+
+    private bool CanCheckForUpdates() => !IsCheckingForUpdates && !IsUpdating;
+
+    [RelayCommand(CanExecute = nameof(CanCheckForUpdates))]
+    private async Task CheckForUpdatesAsync()
+    {
+        await RunUpdateCheckAsync(isManual: true);
+    }
+
+    private bool CanOpenUpdateDialog() => HasAvailableUpdate && _availableUpdate is not null && !IsUpdating;
+
+    [RelayCommand(CanExecute = nameof(CanOpenUpdateDialog))]
+    private async Task OpenUpdateDialogAsync()
+    {
+        if (_availableUpdate is null || _platform is null || IsUpdating)
+        {
+            return;
+        }
+
+        UpdateReleaseInfo release = _availableUpdate;
+        await _platform.ShowUpdateDialogAsync(
+            CurrentAppVersion,
+            release,
+            isBusyChecker: () => IsRunning,
+            applyUpdateAsync: async (progress, ct) =>
+            {
+                if (IsRunning)
+                {
+                    return new UpdateApplyResult(UpdateApplyOutcome.GuardedWhileBusy, AppUpdater.FallbackUrl);
+                }
+
+                IsUpdating = true;
+                try
+                {
+                    return await AppUpdater.ApplySelfUpdateAsync(
+                        release,
+                        progress: progress,
+                        cancellationToken: ct);
+                }
+                finally
+                {
+                    IsUpdating = false;
+                }
+            },
+            openOfficialPage: url => AppUpdater.OpenFallbackPage(url),
+            requestShutdown: () =>
+            {
+                SaveSettings();
+                _platform.ShutdownApplication();
+            });
+    }
+
+    private async Task RunUpdateCheckAsync(bool isManual)
+    {
+        if (_disposed || IsCheckingForUpdates || IsUpdating)
+        {
+            return;
+        }
+
+        CancelAndDispose(ref _updateCts);
+        var cts = new CancellationTokenSource();
+        _updateCts = cts;
+
+        IsCheckingForUpdates = true;
+        if (isManual)
+        {
+            SetUpdateStatus(() => Loc.Get("update.checking"));
+        }
+
+        try
+        {
+            TimeSpan timeout = isManual ? AppUpdater.ManualCheckTimeout : AppUpdater.StartupCheckTimeout;
+            UpdateCheckResult result = await AppUpdater.CheckForUpdateAsync(
+                CurrentAppVersion,
+                timeout: timeout,
+                cancellationToken: cts.Token);
+
+            if (_disposed || cts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (result.Status == UpdateCheckStatus.UpdateAvailable && result.Release is not null)
+            {
+                _lastUpdateCheckEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                SaveSettings();
+                ApplyAvailableUpdate(result.Release);
+            }
+            else if (result.Status == UpdateCheckStatus.UpToDate)
+            {
+                _lastUpdateCheckEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                SaveSettings();
+                if (isManual)
+                {
+                    string ver = CurrentAppVersion;
+                    SetUpdateStatus(() => Loc.Format("update.up_to_date", ver));
+                }
+            }
+            else if (isManual)
+            {
+                SetUpdateStatus(() => Loc.Get("update.check_failed"));
+            }
+        }
+        catch
+        {
+            if (isManual && !_disposed)
+            {
+                SetUpdateStatus(() => Loc.Get("update.check_failed"));
+            }
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                IsCheckingForUpdates = false;
+            }
+        }
+    }
+
+    private void ApplyAvailableUpdate(UpdateReleaseInfo release)
+    {
+        _availableUpdate = release;
+        HasAvailableUpdate = true;
+        UpdateBadgeText = Loc.Format("update.badge", release.Version);
+        UpdateBadgeTooltip = Loc.Format("update.badge_tooltip", release.Version);
+        SetUpdateStatus(() => Loc.Format("update.available_status", release.Version));
+        OpenUpdateDialogCommand.NotifyCanExecuteChanged();
+    }
+
+    private void SetUpdateStatus(Func<string> factory)
+    {
+        _updateStatusFactory = factory;
+        UpdateStatusText = factory();
+    }
+
+    private void RefreshUpdateLocalization()
+    {
+        if (_availableUpdate is not null)
+        {
+            UpdateBadgeText = Loc.Format("update.badge", _availableUpdate.Version);
+            UpdateBadgeTooltip = Loc.Format("update.badge_tooltip", _availableUpdate.Version);
+        }
+
+        if (_updateStatusFactory is not null)
+        {
+            UpdateStatusText = _updateStatusFactory();
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -2323,6 +2550,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
         CancelAndDispose(ref _previewCts);
         CancelAndDispose(ref _batchCts);
+        CancelAndDispose(ref _updateCts);
         ClearPreviewBitmaps();
 
         if (_platform is not null)

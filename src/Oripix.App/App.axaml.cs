@@ -21,7 +21,14 @@ public partial class App : Application
                 .Where(a => File.Exists(a) || Directory.Exists(a))
                 .ToList();
 
-            desktop.MainWindow = new MainWindow(initialPaths is { Count: > 0 } ? initialPaths : null);
+            string? simulatedUpdateVersion = desktop.Args?
+                .FirstOrDefault(a => a.StartsWith("--simulate-update=", StringComparison.OrdinalIgnoreCase))
+                ?.Split('=', 2)[1]
+                .Trim();
+
+            desktop.MainWindow = new MainWindow(
+                initialPaths is { Count: > 0 } ? initialPaths : null,
+                string.IsNullOrWhiteSpace(simulatedUpdateVersion) ? null : simulatedUpdateVersion);
         }
 
         base.OnFrameworkInitializationCompleted();

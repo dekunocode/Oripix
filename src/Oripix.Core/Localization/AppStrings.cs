@@ -300,4 +300,9 @@ public sealed class AppStrings : INotifyPropertyChanged
     public string PreviewCanvasA11yName => Get("a11y.preview_canvas");
     public string SplitPreviewResizeA11yName => Get("a11y.split_preview_resize");
     public string SplitPanelResizeA11yName => Get("a11y.split_panel_resize");
+
+    // Updates
+    public string UpdateSectionTitle => Get("update.section_title");
+    public string UpdateAutoCheckCheckbox => Get("update.auto_check_checkbox");
+    public string UpdateCheckNowButton => Get("update.check_now_button");
 }

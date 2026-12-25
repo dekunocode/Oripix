@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.IO.Compression;
 using Avalonia;
 using Oripix.Core.Interop;
+using Oripix.Core.Services;
 
 namespace Oripix.App;
 
@@ -10,6 +11,8 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        AppUpdater.CleanupOldExecutable();
+
         if (args.Contains("--self-test", StringComparer.OrdinalIgnoreCase))
         {
             return RunSelfTest();

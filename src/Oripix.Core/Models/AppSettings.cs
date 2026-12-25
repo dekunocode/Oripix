@@ -52,4 +52,8 @@ public sealed record AppSettings
     public bool WindowMaximized { get; init; }
     public double RightPanelWidth { get; init; } = 340.0;
     public double PreviewSplitRatio { get; init; } = 1.15;
+
+    // Updates
+    public bool AutoCheckUpdates { get; init; } = true;
+    public long LastUpdateCheckEpoch { get; init; }
 }

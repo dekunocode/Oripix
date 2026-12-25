@@ -2,13 +2,16 @@ using System.Diagnostics;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Oripix.Core.Localization;
+using Oripix.Core.Services;
 
 namespace Oripix.App.Services;
 
@@ -264,6 +267,316 @@ public sealed class AvaloniaPlatformInteractionService(Window owner) : IPlatform
 
         bool? result = await dialog.ShowDialog<bool?>(owner);
         return result == true;
+    }
+
+    public async Task ShowUpdateDialogAsync(
+        string currentVersion,
+        UpdateReleaseInfo release,
+        Func<bool> isBusyChecker,
+        Func<IProgress<UpdateProgress>, CancellationToken, Task<UpdateApplyResult>> applyUpdateAsync,
+        Action<string?> openOfficialPage,
+        Action requestShutdown)
+    {
+        AppStrings loc = AppStrings.Current;
+        using var cts = new CancellationTokenSource();
+        bool isApplying = false;
+        bool isCriticalPhase = false;
+
+        var dialog = new Window
+        {
+            Title = loc.Get("update.dialog_title"),
+            Width = 470,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            FontFamily = owner.FontFamily,
+            Icon = owner.Icon,
+        };
+
+        var versionText = new TextBlock
+        {
+            Text = loc.Format("update.dialog_version_line", currentVersion, release.Version),
+            FontSize = 13,
+            FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+        };
+
+        var descText = new TextBlock
+        {
+            Text = loc.Get("update.dialog_description"),
+            FontSize = 12,
+            Opacity = 0.85,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 18,
+        };
+
+        bool initiallyBusy = isBusyChecker();
+        var busyWarning = new Border
+        {
+            IsVisible = initiallyBusy,
+            Padding = new Thickness(10, 7),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.Parse("#CA5010"), 0.55),
+            Background = new SolidColorBrush(Color.Parse("#CA5010"), 0.14),
+            Child = new TextBlock
+            {
+                Text = loc.Get("update.dialog_busy_guard"),
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17,
+            },
+        };
+
+        var progressBar = new ProgressBar
+        {
+            Minimum = 0,
+            Maximum = 100,
+            Value = 0,
+            Height = 6,
+            IsVisible = false,
+        };
+
+        var statusText = new TextBlock
+        {
+            FontSize = 12,
+            Opacity = 0.9,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 18,
+            IsVisible = false,
+        };
+
+        var laterButton = new Button
+        {
+            Content = loc.Get("update.dialog_btn_later"),
+            Padding = new Thickness(12, 6),
+            MinWidth = 76,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            IsCancel = true,
+        };
+        AutomationProperties.SetName(laterButton, loc.Get("update.dialog_btn_later"));
+
+        var officialButton = new Button
+        {
+            Content = loc.Get("update.dialog_btn_official"),
+            Padding = new Thickness(12, 6),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+        };
+        AutomationProperties.SetName(officialButton, loc.Get("update.dialog_btn_official"));
+
+        var updateButton = new Button
+        {
+            Content = loc.Get("update.dialog_btn_update"),
+            Padding = new Thickness(14, 6),
+            FontWeight = FontWeight.SemiBold,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            IsDefault = !initiallyBusy,
+            IsEnabled = !initiallyBusy,
+        };
+        updateButton.Classes.Add("accent");
+        AutomationProperties.SetName(updateButton, loc.Get("update.dialog_btn_update"));
+
+        laterButton.Click += (_, _) =>
+        {
+            if (isCriticalPhase)
+            {
+                return;
+            }
+
+            if (isApplying)
+            {
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
+
+            dialog.Close();
+        };
+
+        officialButton.Click += (_, _) =>
+        {
+            openOfficialPage(AppUpdater.FallbackUrl);
+        };
+
+        updateButton.Click += async (_, _) =>
+        {
+            if (isApplying)
+            {
+                return;
+            }
+
+            if (isBusyChecker())
+            {
+                busyWarning.IsVisible = true;
+                updateButton.IsEnabled = false;
+                return;
+            }
+
+            busyWarning.IsVisible = false;
+            isApplying = true;
+            updateButton.IsEnabled = false;
+            progressBar.IsVisible = true;
+            progressBar.IsIndeterminate = true;
+            statusText.IsVisible = true;
+            statusText.Foreground = null;
+            statusText.Text = loc.Get("update.stage_preparing");
+
+            var progress = new Progress<UpdateProgress>(p =>
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    switch (p.Stage)
+                    {
+                        case UpdateStage.Preparing:
+                            progressBar.IsIndeterminate = true;
+                            statusText.Text = loc.Get("update.stage_preparing");
+                            break;
+                        case UpdateStage.DownloadingChecksum:
+                            progressBar.IsIndeterminate = true;
+                            statusText.Text = loc.Get("update.stage_checksum");
+                            break;
+                        case UpdateStage.DownloadingPackage:
+                            if (p.Percent is double pct)
+                            {
+                                progressBar.IsIndeterminate = false;
+                                progressBar.Value = pct;
+                                statusText.Text = loc.Format("update.stage_downloading", pct);
+                            }
+                            else
+                            {
+                                progressBar.IsIndeterminate = true;
+                                statusText.Text = loc.Format("update.stage_downloading_bytes", FormattingHelper.FormatBytes(p.BytesReceived));
+                            }
+
+                            break;
+                        case UpdateStage.VerifyingChecksum:
+                            progressBar.IsIndeterminate = true;
+                            statusText.Text = loc.Get("update.stage_verifying");
+                            break;
+                        case UpdateStage.ReplacingExecutable:
+                            isCriticalPhase = true;
+                            laterButton.IsEnabled = false;
+                            progressBar.IsIndeterminate = true;
+                            statusText.Text = loc.Get("update.stage_replacing");
+                            break;
+                        case UpdateStage.Launching:
+                            isCriticalPhase = true;
+                            laterButton.IsEnabled = false;
+                            progressBar.IsIndeterminate = true;
+                            statusText.Text = loc.Get("update.stage_launching");
+                            break;
+                    }
+                });
+            });
+
+            UpdateApplyResult result;
+            try
+            {
+                result = await applyUpdateAsync(progress, cts.Token);
+            }
+            catch (Exception ex)
+            {
+                result = new UpdateApplyResult(UpdateApplyOutcome.DownloadFailed, AppUpdater.FallbackUrl, ex.Message);
+            }
+
+            isApplying = false;
+            isCriticalPhase = false;
+            laterButton.IsEnabled = true;
+
+            if (result.IsSuccess)
+            {
+                dialog.Close();
+                requestShutdown();
+                return;
+            }
+
+            progressBar.IsVisible = false;
+            progressBar.IsIndeterminate = false;
+
+            if (result.Outcome == UpdateApplyOutcome.GuardedWhileBusy)
+            {
+                busyWarning.IsVisible = true;
+                statusText.IsVisible = false;
+                updateButton.IsEnabled = false;
+                return;
+            }
+
+            if (result.Outcome == UpdateApplyOutcome.Cancelled)
+            {
+                statusText.IsVisible = false;
+                updateButton.IsEnabled = !isBusyChecker();
+                return;
+            }
+
+            statusText.IsVisible = true;
+            statusText.Foreground = new SolidColorBrush(Color.Parse("#C42B1C"));
+            statusText.Text = result.Outcome switch
+            {
+                UpdateApplyOutcome.PermissionDenied => loc.Get("update.err_permission"),
+                UpdateApplyOutcome.ChecksumMissing => loc.Get("update.err_checksum_missing"),
+                UpdateApplyOutcome.ChecksumMismatch => loc.Get("update.err_checksum_mismatch"),
+                _ => loc.Get("update.err_failed"),
+            };
+            updateButton.IsEnabled = !isBusyChecker();
+        };
+
+        dialog.Closing += (_, e) =>
+        {
+            if (isCriticalPhase)
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            if (isApplying)
+            {
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
+        };
+
+        var buttonsPanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8,
+            Margin = new Thickness(0, 10, 0, 0),
+        };
+        buttonsPanel.Children.Add(laterButton);
+        buttonsPanel.Children.Add(officialButton);
+        buttonsPanel.Children.Add(updateButton);
+
+        var rootPanel = new StackPanel
+        {
+            Margin = new Thickness(20, 18, 20, 18),
+            Spacing = 10,
+        };
+        rootPanel.Children.Add(new TextBlock
+        {
+            Text = loc.Get("update.dialog_title"),
+            FontSize = 15,
+            FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        rootPanel.Children.Add(versionText);
+        rootPanel.Children.Add(descText);
+        rootPanel.Children.Add(busyWarning);
+        rootPanel.Children.Add(progressBar);
+        rootPanel.Children.Add(statusText);
+        rootPanel.Children.Add(buttonsPanel);
+
+        dialog.Content = rootPanel;
+        await dialog.ShowDialog(owner);
+    }
+
+    public void ShutdownApplication()
+    {
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            desktop.Shutdown();
+        }
+        else
+        {
+            owner.Close();
+        }
     }
 
     public void OpenFolderInExplorer(string fileOrFolderPath)

@@ -102,6 +102,19 @@
         </StackPanel>
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+          <Button IsVisible="{Binding HasAvailableUpdate}"
+                  Content="{Binding UpdateBadgeText}"
+                  Padding="9,4"
+                  FontSize="11.5"
+                  FontWeight="SemiBold"
+                  CornerRadius="12"
+                  Background="{DynamicResource SuccessTintBrush}"
+                  BorderThickness="1"
+                  BorderBrush="{DynamicResource SuccessBorderBrush}"
+                  ToolTip.Tip="{Binding UpdateBadgeTooltip}"
+                  AutomationProperties.Name="{Binding UpdateBadgeTooltip}"
+                  Command="{Binding OpenUpdateDialogCommand}"
+                  VerticalAlignment="Center" />
           <ToggleButton Content="{Binding Loc.PreviewToggleButton}"
                         Padding="9,5"
                         IsChecked="{Binding IsPreviewOpen}"
@@ -138,6 +151,25 @@
                       </ComboBox.ItemTemplate>
                     </ComboBox>
                   </StackPanel>
+                  <Border Height="1" Background="{DynamicResource SystemControlForegroundBaseLowBrush}" Margin="0,2" />
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="{Binding Loc.UpdateSectionTitle}" FontSize="12" FontWeight="SemiBold" Opacity="0.9" />
+                    <CheckBox IsChecked="{Binding AutoCheckUpdates}">
+                      <TextBlock Text="{Binding Loc.UpdateAutoCheckCheckbox}" FontSize="12" TextWrapping="Wrap" />
+                    </CheckBox>
+                    <Button Content="{Binding Loc.UpdateCheckNowButton}"
+                            Command="{Binding CheckForUpdatesCommand}"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Center"
+                            Padding="10,5"
+                            FontSize="12" />
+                    <TextBlock Text="{Binding UpdateStatusText}"
+                               IsVisible="{Binding UpdateStatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                               FontSize="11.5"
+                               Opacity="0.82"
+                               TextWrapping="Wrap" />
+                  </StackPanel>
+                  <Border Height="1" Background="{DynamicResource SystemControlForegroundBaseLowBrush}" Margin="0,2" />
                   <TextBlock Text="{Binding EngineBadgeText}" FontSize="11.5" Opacity="0.7" TextWrapping="Wrap" />
                 </StackPanel>
               </Flyout>

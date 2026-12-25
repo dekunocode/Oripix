@@ -14,21 +14,23 @@ public partial class MainWindow : Window
 {
     private readonly MainWindowViewModel _viewModel;
     private IReadOnlyList<string>? _initialPaths;
+    private readonly string? _simulatedUpdateVersion;
     private double _lastNormalWidth = AppSettingsService.DefaultWindowWidth;
     private double _lastNormalHeight = AppSettingsService.DefaultWindowHeight;
     private double _previewSplitRatio = AppSettingsService.DefaultPreviewSplitRatio;
     private bool _allowCloseWhileRunning;
     private bool _confirmingClose;
 
-    public MainWindow() : this(null)
+    public MainWindow() : this(null, null)
     {
     }
 
-    public MainWindow(IReadOnlyList<string>? initialPaths)
+    public MainWindow(IReadOnlyList<string>? initialPaths, string? simulatedUpdateVersion = null)
     {
         InitializeComponent();
 
         _initialPaths = initialPaths;
+        _simulatedUpdateVersion = simulatedUpdateVersion;
         _viewModel = new MainWindowViewModel(new AvaloniaPlatformInteractionService(this));
         DataContext = _viewModel;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
@@ -163,6 +165,15 @@ public partial class MainWindow : Window
         {
             _initialPaths = null;
             _viewModel.AddPaths(paths);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_simulatedUpdateVersion))
+        {
+            _viewModel.SetSimulatedUpdateForQa(_simulatedUpdateVersion);
+        }
+        else
+        {
+            _viewModel.StartAutoUpdateCheckIfDue();
         }
     }
 
