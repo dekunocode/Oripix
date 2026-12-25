@@ -370,11 +370,13 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(UpdateToolbarActionCommand))]
     private bool _isCheckingForUpdates;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
     [NotifyCanExecuteChangedFor(nameof(OpenUpdateDialogCommand))]
+    [NotifyCanExecuteChangedFor(nameof(UpdateToolbarActionCommand))]
     private bool _isUpdating;
 
     [ObservableProperty]
@@ -385,6 +387,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private string _updateBadgeTooltip = string.Empty;
+
+    [ObservableProperty]
+    private string _updateToolbarTooltip = string.Empty;
 
     [ObservableProperty]
     private string _updateStatusText = string.Empty;
@@ -463,6 +468,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         LoadSettings();
         _isInitializing = false;
         RefreshEngineBadge();
+        RefreshUpdateLocalization();
 
         if (_platform is not null)
         {
@@ -2392,6 +2398,25 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         await RunUpdateCheckAsync(isManual: true);
     }
 
+    private bool CanRunUpdateToolbarAction() => !IsCheckingForUpdates && !IsUpdating;
+
+    [RelayCommand(CanExecute = nameof(CanRunUpdateToolbarAction))]
+    private async Task UpdateToolbarActionAsync()
+    {
+        if (HasAvailableUpdate && _availableUpdate is not null)
+        {
+            await OpenUpdateDialogAsync();
+            return;
+        }
+
+        await RunUpdateCheckAsync(isManual: true);
+    }
+
+    partial void OnIsCheckingForUpdatesChanged(bool value)
+    {
+        RefreshUpdateToolbarTooltip();
+    }
+
     private bool CanOpenUpdateDialog() => HasAvailableUpdate && _availableUpdate is not null && !IsUpdating;
 
     [RelayCommand(CanExecute = nameof(CanOpenUpdateDialog))]
@@ -2509,13 +2534,16 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         UpdateBadgeText = Loc.Format("update.badge", release.Version);
         UpdateBadgeTooltip = Loc.Format("update.badge_tooltip", release.Version);
         SetUpdateStatus(() => Loc.Format("update.available_status", release.Version));
+        RefreshUpdateToolbarTooltip();
         OpenUpdateDialogCommand.NotifyCanExecuteChanged();
+        UpdateToolbarActionCommand.NotifyCanExecuteChanged();
     }
 
     private void SetUpdateStatus(Func<string> factory)
     {
         _updateStatusFactory = factory;
         UpdateStatusText = factory();
+        RefreshUpdateToolbarTooltip();
     }
 
     private void RefreshUpdateLocalization()
@@ -2530,6 +2558,28 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             UpdateStatusText = _updateStatusFactory();
         }
+
+        RefreshUpdateToolbarTooltip();
+    }
+
+    private void RefreshUpdateToolbarTooltip()
+    {
+        if (HasAvailableUpdate && _availableUpdate is not null)
+        {
+            UpdateToolbarTooltip = Loc.Format("update.badge_tooltip", _availableUpdate.Version);
+            return;
+        }
+
+        if (IsCheckingForUpdates)
+        {
+            UpdateToolbarTooltip = Loc.Get("update.checking");
+            return;
+        }
+
+        string baseLabel = Loc.Get("update.check_now_button");
+        UpdateToolbarTooltip = string.IsNullOrWhiteSpace(UpdateStatusText)
+            ? baseLabel
+            : $"{baseLabel}\n{UpdateStatusText}";
     }
 
     public void Dispose()

@@ -12,6 +12,7 @@
         <ResourceDictionary x:Key="Light">
           <SolidColorBrush x:Key="SuccessTintBrush" Color="#107C10" Opacity="0.13" />
           <SolidColorBrush x:Key="SuccessBorderBrush" Color="#107C10" Opacity="0.42" />
+          <SolidColorBrush x:Key="UpdateDotBrush" Color="#107C10" />
           <SolidColorBrush x:Key="WarningTintBrush" Color="#CA5010" Opacity="0.13" />
           <SolidColorBrush x:Key="WarningBorderBrush" Color="#CA5010" Opacity="0.52" />
           <SolidColorBrush x:Key="CustomBadgeTintBrush" Color="#CA5010" Opacity="0.16" />
@@ -20,6 +21,7 @@
         <ResourceDictionary x:Key="Dark">
           <SolidColorBrush x:Key="SuccessTintBrush" Color="#6CCB5F" Opacity="0.18" />
           <SolidColorBrush x:Key="SuccessBorderBrush" Color="#6CCB5F" Opacity="0.48" />
+          <SolidColorBrush x:Key="UpdateDotBrush" Color="#6CCB5F" />
           <SolidColorBrush x:Key="WarningTintBrush" Color="#FCE100" Opacity="0.15" />
           <SolidColorBrush x:Key="WarningBorderBrush" Color="#F7630C" Opacity="0.55" />
           <SolidColorBrush x:Key="CustomBadgeTintBrush" Color="#F7630C" Opacity="0.26" />
