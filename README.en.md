@@ -1,18 +1,25 @@
 # Oripix
 
-[日本語](README.md) | **English**
+[日本語](README.md) | **English** | [简体中文](README.zh-CN.md)
 
 **Keep the look. Drop the weight.**  
-A fast, lightweight desktop image compressor and converter for Windows featuring SSIMULACRA2 perceptual auto-optimization and scenario-based presets, powered by a native Rust engine (ABI v3) and .NET 10 / Avalonia UI.
+A fast, lightweight desktop image compressor and converter for Windows featuring SSIMULACRA2 perceptual auto-optimization and scenario-based presets — rewritten in v2.0.0 with pure **Rust + GPUI 0.3.0**.
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D4?style=flat-square)
-![Stack](https://img.shields.io/badge/Stack-.NET%2010%20%2B%20Rust-orange?style=flat-square)
-![Distribution](https://img.shields.io/badge/Distribution-Single%20Portable%20.exe-2ea44f?style=flat-square)
+![Stack](https://img.shields.io/badge/Stack-Rust%20%2B%20GPUI%200.3.0-orange?style=flat-square)
+![Distribution](https://img.shields.io/badge/Distribution-Single%20Portable%20.exe%20(~16%20MB)-2ea44f?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT%20(No%20GPL)-blue?style=flat-square)
 
 ---
 
 ![Oripix Advanced Mode & Diff Heatmap (English)](docs/images/advanced-en.png)
+
+## What's New in v2.0.0
+
+- **Full Rewrite in Rust + GPUI 0.3.0**: Replaced the .NET / Avalonia UI and FFI layer with a pure Rust desktop app that statically links `oripix-core` directly.
+- **~16 MB Single Portable `.exe` (Down from 48.8 MB in v1.x — 67% Smaller)**: Zero managed runtime overhead while staying a self-contained single executable with no installer or redistributables required.
+- **Instant Startup & GPU-Accelerated UI**: Powered by Direct3D 11 via GPUI 0.3.0 for near-instant launch, responsive previews, and built-in Light / Dark theme switching.
+- **SHA-256 Verified In-App Self-Updater**: Check for updates from the toolbar and update in one click with mandatory `SHA256SUMS.txt` integrity verification against GitHub Releases.
 
 ## Why Oripix?
 
@@ -27,7 +34,7 @@ A fast, lightweight desktop image compressor and converter for Windows featuring
 - **Real-Time 6-Language UI Switcher**  
   Switch instantly without restarting between `Auto`, `日本語`, `English`, `简体中文`, `繁體中文`, `ไทย`, and `Español` from the **Settings** menu.
 - **100% Offline, Single Portable `.exe`, Permissive Licenses Only**  
-  Your images never leave your PC. Distributed as a ~49 MB single portable `.exe` with .NET 10 and the native Rust engine bundled—no installer, no .NET runtime setup, and no VC++ Redistributable required. Every dependency uses a permissive license (MIT / Apache-2.0 / BSD / Zlib / IJG); **zero GPL/LGPL/AGPL/MPL crates**.
+  Your images never leave your PC (network access is used only when checking or downloading app updates from GitHub Releases). Distributed as a ~16 MB single portable `.exe` with no installer, no runtime setup, and no VC++ Redistributable required. Every dependency uses a permissive license (MIT / Apache-2.0 / BSD / Zlib / IJG); **zero GPL/LGPL/AGPL/MPL crates**.
 
 ---
 
@@ -84,7 +91,7 @@ Screenshot of **Simple** mode with the 7 scenario cards, live **Split Compare**,
    - **Same folder (with suffix)**: e.g., `photo_min.jpg`
    - **Output folder**: optionally preserves relative subfolder hierarchy
    - **Overwrite original**: includes a default-on option to back up originals to the Windows Recycle Bin
-4. **Settings persistence**: Presets, output preferences, and language selection are saved automatically to `%LOCALAPPDATA%\Oripix\settings.json`.
+4. **Settings persistence**: Presets, output preferences, theme, and language selection are saved automatically to `%LOCALAPPDATA%\Oripix\settings.json`.
 
 ### Keyboard Shortcuts
 
@@ -103,32 +110,31 @@ Screenshot of **Simple** mode with the 7 scenario cards, live **Split Compare**,
 ## Build, Test, Audit & Publish
 
 **Prerequisites**:
-- .NET 10 SDK or newer
-- Rust (`stable-x86_64-pc-windows-msvc`)
+- Rust (`stable-x86_64-pc-windows-msvc`, Edition 2024)
 - Visual Studio Build Tools (MSVC C++ build tools + Windows SDK)
 
 ```powershell
-# Run Rust native engine unit tests
-cargo test --manifest-path native/Cargo.toml
+# Run Rust workspace unit tests (oripix-core + oripix-app)
+cargo test --manifest-path native/Cargo.toml --locked
 
-# Build solution & run all .NET unit tests (automatically triggers Cargo build)
-dotnet test src/Oripix.slnx
+# Run Clippy static analysis (zero warnings)
+cargo clippy --manifest-path native/Cargo.toml --all-targets --locked -- -D warnings
 
-# Audit permissive licenses & verify zero rayon dependency
+# Build release executable (output: native/target/release/Oripix.exe)
+cargo build --manifest-path native/Cargo.toml --release --locked
+
+# Audit permissive licenses (CI / pre-release check)
 pwsh -NoProfile -File scripts/check-licenses.ps1
 
 # Regenerate third-party license notice
 pwsh -NoProfile -File scripts/generate-third-party-licenses.ps1
 
-# Publish win-x64 single-file .exe (output: artifacts/publish/win-x64/Oripix.exe)
+# Publish win-x64 single-file .exe + SHA256SUMS.txt (output: artifacts/publish/win-x64/)
 pwsh -NoProfile -File scripts/publish-win-x64.ps1
-
-# Run ABI & codec self-test on the published executable
-.\artifacts\publish\win-x64\Oripix.exe --self-test
 ```
 
 ## License
 
 [MIT License](LICENSE)
 
-See [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt) for the full list of bundled Rust crates and NuGet / .NET 10 runtime libraries.
+See [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt) for the full list of bundled Rust crates and their licenses.

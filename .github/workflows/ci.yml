@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check-windows:
+    name: Test, Clippy & Release Build (win-x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native -> target
+
+      - name: Run unit tests
+        working-directory: native
+        run: cargo test --locked
+
+      - name: Run Clippy
+        working-directory: native
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Build release binary
+        working-directory: native
+        run: cargo build --release --locked

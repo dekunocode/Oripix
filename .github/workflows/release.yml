@@ -1,0 +1,86 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build & Publish Oripix (win-x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native -> target
+
+      - name: Run unit tests
+        working-directory: native
+        run: cargo test --locked
+
+      - name: Run Clippy
+        working-directory: native
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Build release binary
+        working-directory: native
+        run: cargo build --release --locked
+
+      - name: Verify executable metadata & prepare release assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = Join-Path $PWD "native\target\release\Oripix.exe"
+          if (-not (Test-Path $exe)) { throw "Oripix.exe not found at $exe" }
+
+          $vi = (Get-Item $exe).VersionInfo
+          Write-Host "ProductName=$($vi.ProductName)"
+          Write-Host "CompanyName=$($vi.CompanyName)"
+          Write-Host "FileDescription=$($vi.FileDescription)"
+          Write-Host "FileVersion=$($vi.FileVersion)"
+          if ($vi.ProductName -ne "Oripix") { throw "Unexpected ProductName: $($vi.ProductName)" }
+          if ($vi.CompanyName -ne "deku") { throw "Unexpected CompanyName: $($vi.CompanyName)" }
+
+          $dist = Join-Path $PWD "dist"
+          New-Item -ItemType Directory -Path $dist -Force | Out-Null
+          $outExe = Join-Path $dist "Oripix.exe"
+          Copy-Item -Path $exe -Destination $outExe -Force
+
+          $hash = (Get-FileHash -Path $outExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sums = Join-Path $dist "SHA256SUMS.txt"
+          [System.IO.File]::WriteAllText($sums, "$hash  Oripix.exe`n", [System.Text.UTF8Encoding]::new($false))
+
+          $sizeMb = [Math]::Round((Get-Item $outExe).Length / 1MB, 2)
+          Write-Host "Prepared dist/Oripix.exe ($sizeMb MB) and dist/SHA256SUMS.txt"
+          Get-Content $sums
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: oripix-win-x64
+          path: |
+            dist/Oripix.exe
+            dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/Oripix.exe
+            dist/SHA256SUMS.txt

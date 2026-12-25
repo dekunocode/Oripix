@@ -8,7 +8,7 @@ if (-not (Test-Path $cargoExe)) {
     $cargoExe = "cargo"
 }
 
-$metaJson = & $cargoExe metadata --manifest-path $ManifestPath --format-version 1
+$metaJson = & $cargoExe metadata --manifest-path $ManifestPath --filter-platform x86_64-pc-windows-msvc --format-version 1
 if ($LASTEXITCODE -ne 0) {
     throw "cargo metadata failed with exit code $LASTEXITCODE"
 }
@@ -97,15 +97,10 @@ function Test-SpdxPermissive([string]$expr) {
     return ($allowedTokens -contains $token)
 }
 
-$forbiddenCrates = @("rayon", "rayon-core")
-$bannedFound = @()
 $licenseViolations = @()
 $uniqueLicenses = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 
 foreach ($pkg in $meta.packages) {
-    if ($forbiddenCrates -contains $pkg.name) {
-        $bannedFound += "$($pkg.name) $($pkg.version)"
-    }
 
     $lic = $pkg.license
     if ([string]::IsNullOrWhiteSpace($lic)) {
@@ -133,13 +128,9 @@ foreach ($pkg in $meta.packages) {
     }
 }
 
-if ($bannedFound.Count -gt 0) {
-    throw "Forbidden parallel crates detected in graph: $($bannedFound -join ', ')"
-}
-
 if ($licenseViolations.Count -gt 0) {
     throw "License policy violations:`n$($licenseViolations -join "`n")"
 }
 
-Write-Host "License & Graph Check PASSED: $($meta.packages.Count) packages, 0 rayon crates."
+Write-Host "License Check PASSED: $($meta.packages.Count) packages (x86_64-pc-windows-msvc), 100% permissive."
 Write-Host "Unique licenses: $(($uniqueLicenses | Sort-Object) -join ' | ')"

@@ -1,9 +1,9 @@
 [workspace]
-members = ["oripix-core", "oripix-ffi", "oripix-app"]
+members = ["oripix-core", "oripix-app"]
 resolver = "2"
 
 [workspace.package]
-version = "1.1.1"
+version = "2.0.0"
 edition = "2024"
 license = "MIT"
 authors = ["Oripix Contributors"]

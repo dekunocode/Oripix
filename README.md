@@ -1,20 +1,27 @@
 # Oripix
 
-**日本語** | [English](README.en.md)
+**日本語** | [English](README.en.md) | [简体中文](README.zh-CN.md)
 
-**見た目はそのまま、容量だけを軽く。**
+**見た目はそのまま、容量だけを軽く。**  
 SSIMULACRA2 による知覚品質ベースの自動最適化と用途別プリセットを備えた、Windows 向けの軽量・高速な画像圧縮＆変換デスクトップアプリです。
 
-*Fast, offline, single-executable Windows image compressor & converter powered by a native Rust engine (ABI v3) and .NET 10 / Avalonia UI — 100% permissive licenses.*
+*Fast, offline, single-executable Windows image compressor & converter — rewritten in v2.0.0 with pure Rust + GPUI 0.3.0 (~16 MB, instant startup, 100% permissive licenses).*
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D4?style=flat-square)
-![Stack](https://img.shields.io/badge/Stack-.NET%2010%20%2B%20Rust-orange?style=flat-square)
-![Distribution](https://img.shields.io/badge/Distribution-Single%20Portable%20.exe-2ea44f?style=flat-square)
+![Stack](https://img.shields.io/badge/Stack-Rust%20%2B%20GPUI%200.3.0-orange?style=flat-square)
+![Distribution](https://img.shields.io/badge/Distribution-Single%20Portable%20.exe%20(~16%20MB)-2ea44f?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT%20(No%20GPL)-blue?style=flat-square)
 
 ---
 
 ![Oripix Main Screen (Japanese)](docs/images/hero-ja.png)
+
+## v2.0.0 の主な刷新ポイント
+
+- **Rust + GPUI 0.3.0 への全面移行**: .NET / Avalonia UI および FFI 境界を廃止し、ネイティブ圧縮エンジン（`oripix-core`）を直接静的リンクする純 Rust デスクトップアプリへ刷新しました。
+- **約 16 MB の超軽量単一 `.exe`（v1.x の 48.8 MB から約 67% 削減）**: ランタイム同梱が不要になり、単一ポータブル実行ファイルのまま配布サイズを大幅に縮小しました。
+- **爆速起動 ＆ GPU アクセラレーション UI**: Direct3D 11 ベースの GPUI 0.3.0 により、瞬時の起動と滑らかなプレビュー操作（ライト／ダークテーマ切替対応）を実現しています。
+- **アプリ内ワンクリック自己更新（SHA-256 検証付き）**: ツールバーの更新ボタンから GitHub Releases の最新バージョンを確認し、`SHA256SUMS.txt` で改ざん検証したうえで安全に自動更新できます。
 
 ## 主な特徴（Why Oripix?）
 
@@ -29,7 +36,7 @@ SSIMULACRA2 による知覚品質ベースの自動最適化と用途別プリ�
 - **6 言語リアルタイム切替（日本語 / English / 简体中文 / 繁體中文 / ไทย / Español）**
   右上の「設定」から `自動 (Auto)` および 6 言語をアプリ再起動なしで即座に切り替えられます。
 - **完全オフライン・単一 `.exe`・パーミッシブライセンスのみ**
-  画像が外部サーバーへ送信されることはありません。.NET 10 ランタイムおよびネイティブエンジンを含めた約 49 MB の単一ポータブル `.exe` として動作し、追加ランタイムや VC++ 再頒布可能パッケージのインストールは不要です。依存クレート・パッケージはすべて MIT / Apache-2.0 / BSD / Zlib / IJG 等のみで、GPL 系ライブラリは一切使用していません。
+  画像が外部サーバーへ送信されることはありません（アップデート確認時のみ GitHub Releases API へ接続します）。約 16 MB の単一ポータブル `.exe` として動作し、追加ランタイムや VC++ 再頒布可能パッケージのインストールは不要です。依存クレートはすべて MIT / Apache-2.0 / BSD / Zlib / IJG 等のみで、GPL 系ライブラリは一切使用していません。
 
 ---
 
@@ -86,7 +93,7 @@ SSIMULACRA2 による知覚品質ベースの自動最適化と用途別プリ�
    - **元と同じフォルダ（接尾辞付き）**: 例 `photo_min.jpg`
    - **指定フォルダ**: サブフォルダ階層の維持に対応
    - **元ファイルを上書き**: Windows ごみ箱へ元ファイルを退避する安全オプション付き（デフォルト有効）
-4. **設定の保存**: 前回のプリセット・出力設定・言語設定は `%LOCALAPPDATA%\Oripix\settings.json` に自動保存されます。
+4. **設定の保存**: 前回のプリセット・出力設定・テーマ・言語設定は `%LOCALAPPDATA%\Oripix\settings.json` に自動保存されます。
 
 ### キーボードショートカット
 
@@ -105,32 +112,31 @@ SSIMULACRA2 による知覚品質ベースの自動最適化と用途別プリ�
 ## ビルド・テスト・監査・発行
 
 **必要環境**:
-- .NET 10 SDK 以上
-- Rust (`stable-x86_64-pc-windows-msvc`)
+- Rust (`stable-x86_64-pc-windows-msvc`, Edition 2024 対応)
 - Visual Studio Build Tools（MSVC C++ ビルドツール＋Windows SDK）
 
 ```powershell
-# Rust ネイティブエンジン単体テスト
-cargo test --manifest-path native/Cargo.toml
+# Rust ワークスペース単体テスト（oripix-core + oripix-app）
+cargo test --manifest-path native/Cargo.toml --locked
 
-# .NET ソリューションビルド＆全単体テスト（Cargo ビルドも自動実行）
-dotnet test src/Oripix.slnx
+# Clippy 静的解析（警告ゼロチェック）
+cargo clippy --manifest-path native/Cargo.toml --all-targets --locked -- -D warnings
 
-# パーミッシブライセンス＆rayon 非混入監査（CI / リリース前チェック）
+# リリースビルド（出力先: native/target/release/Oripix.exe）
+cargo build --manifest-path native/Cargo.toml --release --locked
+
+# パーミッシブライセンス監査（CI / リリース前チェック）
 pwsh -NoProfile -File scripts/check-licenses.ps1
 
 # サードパーティライセンス一覧の再生成
 pwsh -NoProfile -File scripts/generate-third-party-licenses.ps1
 
-# win-x64 単一ファイル .exe 発行（出力先: artifacts/publish/win-x64/Oripix.exe）
+# win-x64 単一ファイル .exe + SHA256SUMS.txt 発行（出力先: artifacts/publish/win-x64/）
 pwsh -NoProfile -File scripts/publish-win-x64.ps1
-
-# 発行済み .exe の ABI / 圧縮セルフテスト
-.\artifacts\publish\win-x64\Oripix.exe --self-test
 ```
 
 ## ライセンス
 
 [MIT License](LICENSE)
 
-同梱されるすべてのサードパーティライブラリ（Rust クレートおよび NuGet / .NET 10 ランタイム）のライセンス一覧は [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt) を参照してください。
+同梱されるすべてのサードパーティライブラリ（Rust クレート）のライセンス一覧は [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt) を参照してください。

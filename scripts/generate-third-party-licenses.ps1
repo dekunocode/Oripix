@@ -2,7 +2,6 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $ManifestPath = Join-Path $RepoRoot "native\Cargo.toml"
-$AssetsJsonPath = Join-Path $RepoRoot "src\Oripix.App\obj\project.assets.json"
 $OutPath = Join-Path $RepoRoot "THIRD-PARTY-LICENSES.txt"
 
 $cargoExe = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe"
@@ -10,7 +9,7 @@ if (-not (Test-Path $cargoExe)) {
     $cargoExe = "cargo"
 }
 
-$meta = (& $cargoExe metadata --manifest-path $ManifestPath --format-version 1) | ConvertFrom-Json
+$meta = (& $cargoExe metadata --manifest-path $ManifestPath --filter-platform x86_64-pc-windows-msvc --format-version 1) | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) {
     throw "cargo metadata failed"
 }
@@ -21,14 +20,14 @@ $rustLines.Add("Oripix - Third-Party Software Licenses")
 $rustLines.Add("================================================================================")
 $rustLines.Add("")
 $rustLines.Add("Oripix itself is licensed under the MIT License (see LICENSE).")
-$rustLines.Add("Below are the resolved third-party dependencies included in builds.")
+$rustLines.Add("Below are the resolved third-party Rust crate dependencies included in builds.")
 $rustLines.Add("")
 $rustLines.Add("--------------------------------------------------------------------------------")
-$rustLines.Add("1. Rust Crates (native engine: oripix_core.dll)")
+$rustLines.Add("Rust Crates (oripix-app + oripix-core)")
 $rustLines.Add("--------------------------------------------------------------------------------")
 
 $rustPkgs = $meta.packages |
-    Where-Object { $_.name -notin @("oripix-core", "oripix-ffi") } |
+    Where-Object { $_.name -notin @("oripix-core", "oripix-app") } |
     Sort-Object name, version
 
 foreach ($pkg in $rustPkgs) {
@@ -45,44 +44,6 @@ foreach ($pkg in $rustPkgs) {
     $repo = if ([string]::IsNullOrWhiteSpace($pkg.repository)) { "-" } else { $pkg.repository }
     $rustLines.Add(("- {0} {1} | License: {2} | {3}" -f $pkg.name, $pkg.version, $lic, $repo))
 }
-
-$rustLines.Add("")
-$rustLines.Add("--------------------------------------------------------------------------------")
-$rustLines.Add("2. .NET / NuGet Packages (Oripix.App)")
-$rustLines.Add("--------------------------------------------------------------------------------")
-
-if (Test-Path $AssetsJsonPath) {
-    $assets = Get-Content -Raw -Path $AssetsJsonPath | ConvertFrom-Json
-    $nugetLibs = $assets.libraries.PSObject.Properties |
-        Where-Object { $_.Value.type -eq "package" } |
-        Sort-Object Name
-
-    foreach ($entry in $nugetLibs) {
-        $parts = $entry.Name -split '/', 2
-        $name = $parts[0]
-        $ver = if ($parts.Length -gt 1) { $parts[1] } else { "" }
-
-        $licenseHint = switch -Wildcard ($name) {
-            "Avalonia*" { "MIT" }
-            "CommunityToolkit.Mvvm" { "MIT" }
-            "HarfBuzzSharp*" { "MIT" }
-            "SkiaSharp*" { "MIT (Skia: BSD-3-Clause)" }
-            "MicroCom.Runtime" { "MIT" }
-            "Tmds.DBus*" { "MIT" }
-            "Microsoft.*" { "MIT" }
-            "System.*" { "MIT" }
-            default { "Permissive (see NuGet package metadata)" }
-        }
-
-        $rustLines.Add(("- {0} {1} | License: {2}" -f $name, $ver, $licenseHint))
-    }
-} else {
-    $rustLines.Add("(Run dotnet restore/build first to populate src/Oripix.App/obj/project.assets.json)")
-}
-
-$rustLines.Add("")
-$rustLines.Add("Note: Microsoft .NET 10 runtime libraries bundled via SelfContained publish")
-$rustLines.Add("are licensed under the MIT License (https://github.com/dotnet/runtime).")
 
 Set-Content -Path $OutPath -Value $rustLines -Encoding UTF8
 Write-Host "Generated $OutPath ($($rustPkgs.Count) Rust crates)."

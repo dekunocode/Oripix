@@ -1,12 +1,3 @@
-# .NET
-bin/
-obj/
-.vs/
-*.user
-*.suo
-*.Cache
-TestResults/
-
 # Rust
 native/target/
 native/**/*.rs.bk

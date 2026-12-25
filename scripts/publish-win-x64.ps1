@@ -1,44 +1,43 @@
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-$AppProj = Join-Path $RepoRoot "src\Oripix.App\Oripix.App.csproj"
+$NativeDir = Join-Path $RepoRoot "native"
 $PublishDir = Join-Path $RepoRoot "artifacts\publish\win-x64"
 
 if (Test-Path $PublishDir) {
     Remove-Item -Recurse -Force $PublishDir
 }
+New-Item -ItemType Directory -Path $PublishDir -Force | Out-Null
 
-Write-Host "Publishing Oripix (win-x64, single-file)..."
-dotnet publish $AppProj `
-    -c Release `
-    -r win-x64 `
-    --self-contained true `
-    -p:PublishSingleFile=true `
-    -p:IncludeNativeLibrariesForSelfExtract=true `
-    -p:EnableCompressionInSingleFile=true `
-    -p:DebugType=none `
-    -p:DebugSymbols=false `
-    -o $PublishDir
-
-if ($LASTEXITCODE -ne 0) {
-    throw "dotnet publish failed with exit code $LASTEXITCODE"
+$cargoExe = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe"
+if (-not (Test-Path $cargoExe)) {
+    $cargoExe = "cargo"
 }
 
-$exePath = Join-Path $PublishDir "Oripix.exe"
-if (-not (Test-Path $exePath)) {
-    throw "Expected Oripix.exe was not found at $exePath"
+Write-Host "Building Oripix (win-x64, Rust + GPUI release single-file)..."
+Push-Location $NativeDir
+try {
+    & $cargoExe build --release --locked
+    if ($LASTEXITCODE -ne 0) {
+        throw "cargo build --release --locked failed with exit code $LASTEXITCODE"
+    }
+} finally {
+    Pop-Location
 }
 
-$loosePdbs = Get-ChildItem -Path $PublishDir -Filter "*.pdb"
-if ($loosePdbs.Count -gt 0) {
-    $loosePdbs | Remove-Item -Force
+$builtExe = Join-Path $NativeDir "target\release\Oripix.exe"
+if (-not (Test-Path $builtExe)) {
+    throw "Expected Oripix.exe was not found at $builtExe"
 }
 
-$looseDlls = Get-ChildItem -Path $PublishDir -Filter "*.dll"
-if ($looseDlls.Count -gt 0) {
-    $names = ($looseDlls | Select-Object -ExpandProperty Name) -join ", "
-    throw "Unexpected loose DLLs found in publish output: $names"
-}
+$outExe = Join-Path $PublishDir "Oripix.exe"
+Copy-Item -Path $builtExe -Destination $outExe -Force
 
-$sizeMb = [Math]::Round((Get-Item $exePath).Length / 1MB, 2)
-Write-Host "Success: $exePath ($sizeMb MB, no loose DLLs)"
+$hash = (Get-FileHash -Path $outExe -Algorithm SHA256).Hash.ToLowerInvariant()
+$sumsPath = Join-Path $PublishDir "SHA256SUMS.txt"
+Set-Content -Path $sumsPath -Value "$hash  Oripix.exe" -Encoding ascii -NoNewline
+Add-Content -Path $sumsPath -Value "`n" -NoNewline
+
+$sizeMb = [Math]::Round((Get-Item $outExe).Length / 1MB, 2)
+Write-Host "Success: $outExe ($sizeMb MB)"
+Write-Host "SHA-256: $hash  Oripix.exe"

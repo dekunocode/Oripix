@@ -148,14 +148,12 @@ pub fn resolve_locale_name(locale: &str) -> AppLanguage {
     AppLanguage::English
 }
 
-const JA_JSON: &str = include_str!("../../../src/Oripix.Core/Localization/Resources/ja.json");
-const EN_JSON: &str = include_str!("../../../src/Oripix.Core/Localization/Resources/en.json");
-const ZH_HANS_JSON: &str =
-    include_str!("../../../src/Oripix.Core/Localization/Resources/zh-Hans.json");
-const ZH_HANT_JSON: &str =
-    include_str!("../../../src/Oripix.Core/Localization/Resources/zh-Hant.json");
-const TH_JSON: &str = include_str!("../../../src/Oripix.Core/Localization/Resources/th.json");
-const ES_JSON: &str = include_str!("../../../src/Oripix.Core/Localization/Resources/es.json");
+const JA_JSON: &str = include_str!("../locales/ja.json");
+const EN_JSON: &str = include_str!("../locales/en.json");
+const ZH_HANS_JSON: &str = include_str!("../locales/zh-Hans.json");
+const ZH_HANT_JSON: &str = include_str!("../locales/zh-Hant.json");
+const TH_JSON: &str = include_str!("../locales/th.json");
+const ES_JSON: &str = include_str!("../locales/es.json");
 
 struct ResourceMaps {
     ja: HashMap<String, String>,

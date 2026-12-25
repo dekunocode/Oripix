@@ -3400,7 +3400,7 @@ dependencies = [
 
 [[package]]
 name = "oripix-core"
-version = "1.1.1"
+version = "2.0.0"
 dependencies = [
  "fast-ssim2",
  "image",
@@ -3410,13 +3410,6 @@ dependencies = [
  "quantizr",
  "tiff",
  "webp",
-]
-
-[[package]]
-name = "oripix-ffi"
-version = "1.1.1"
-dependencies = [
- "oripix-core",
 ]
 
 [[package]]
