@@ -57,7 +57,7 @@ impl OripixView {
                     div()
                         .id("settings-modal-card")
                         .w(px(360.0))
-                        .p(px(16.0))
+                        .p(px(14.0))
                         .rounded(px(10.0))
                         .bg(t.card_bg)
                         .border_1()
@@ -65,7 +65,7 @@ impl OripixView {
                         .shadow_lg()
                         .flex()
                         .flex_col()
-                        .gap(px(10.0))
+                        .gap(px(8.0))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         // Header
                         .child(
@@ -176,6 +176,106 @@ impl OripixView {
                                     None,
                                     cx,
                                 )),
+                        )
+                        .child(div().w_full().h(px(1.0)).bg(t.border))
+                        // Explorer SendTo Integration
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(6.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(12.0))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(t.text_primary)
+                                                .child(loc.get("sendto.section_title").to_string()),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .px(px(7.0))
+                                                .py(px(2.0))
+                                                .rounded(px(9.0))
+                                                .bg(if self.sendto_registered {
+                                                    t.success_bg
+                                                } else {
+                                                    t.badge_neutral_bg
+                                                })
+                                                .text_size(px(10.5))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(if self.sendto_registered {
+                                                    t.success
+                                                } else {
+                                                    t.text_muted
+                                                })
+                                                .child(
+                                                    if self.sendto_registered {
+                                                        loc.get("sendto.status_registered")
+                                                    } else {
+                                                        loc.get("sendto.status_not_registered")
+                                                    }
+                                                    .to_string(),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-settings-sendto")
+                                        .w_full()
+                                        .py(px(6.0))
+                                        .rounded(px(6.0))
+                                        .bg(if self.sendto_registered {
+                                            t.bar_bg
+                                        } else {
+                                            t.accent_soft
+                                        })
+                                        .border_1()
+                                        .border_color(if self.sendto_registered {
+                                            t.border
+                                        } else {
+                                            t.accent_border
+                                        })
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(12.0))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(t.text_primary)
+                                        .cursor(CursorStyle::PointingHand)
+                                        .hover(move |s| s.bg(t.card_hover).border_color(t.accent))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_sendto(cx);
+                                        }))
+                                        .child(
+                                            if self.sendto_registered {
+                                                loc.get("sendto.btn_unregister")
+                                            } else {
+                                                loc.get("sendto.btn_register")
+                                            }
+                                            .to_string(),
+                                        ),
+                                )
+                                .when_some(self.toast.as_ref(), |el, toast| {
+                                    el.child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(if toast.is_error {
+                                                t.danger
+                                            } else {
+                                                t.success
+                                            })
+                                            .child(toast.message.clone()),
+                                    )
+                                }),
                         )
                         .child(div().w_full().h(px(1.0)).bg(t.border))
                         // Updates section

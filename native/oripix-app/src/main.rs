@@ -3,6 +3,8 @@
 mod engine;
 mod i18n;
 mod presets;
+mod sample_image;
+mod sendto;
 mod settings;
 mod ui;
 mod updater;
@@ -20,6 +22,7 @@ use gpui_platform::application;
 use crate::i18n::Localizer;
 use crate::settings::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, load_settings};
 use crate::ui::app_view::{self, OripixView};
+use crate::ui::command_palette;
 use crate::ui::text_input;
 
 pub(crate) fn capture_window_size(window: &Window) -> (f64, f64, bool) {
@@ -47,6 +50,7 @@ fn main() {
 
     application().run(move |cx: &mut App| {
         text_input::register_key_bindings(cx);
+        command_palette::register_key_bindings(cx);
         app_view::register_key_bindings(cx);
 
         let (work_w, work_h) = cx

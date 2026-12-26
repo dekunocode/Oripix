@@ -20,7 +20,13 @@ use crate::engine::{
 };
 use crate::i18n::{AppLanguage, Localizer};
 use crate::presets::PresetKind;
+use crate::sample_image;
+use crate::sendto;
 use crate::settings::{AppSettings, save_settings};
+use crate::ui::command_palette::{
+    self, CommandPaletteState, PaletteItem, PaletteLabels, PaletteSelectNext, PaletteSelectPrev,
+    keycap,
+};
 use crate::ui::compare_view::{
     BackdropMode, CompareCanvasState, CompareDragKind, ComparePaintInput, CompareViewMode,
     render_compare_canvas,
@@ -34,6 +40,8 @@ use crate::win32::{self, HwndHandle};
 actions!(
     oripix_app,
     [
+        OpenFiles,
+        ToggleCommandPalette,
         PasteClipboard,
         CopyPreview,
         TogglePreview,
@@ -44,6 +52,8 @@ actions!(
 
 pub fn register_key_bindings(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new("ctrl-o", OpenFiles, Some("OripixRoot")),
+        KeyBinding::new("ctrl-k", ToggleCommandPalette, Some("OripixRoot")),
         KeyBinding::new("ctrl-v", PasteClipboard, Some("OripixRoot")),
         KeyBinding::new("ctrl-c", CopyPreview, Some("OripixRoot")),
         KeyBinding::new("ctrl-p", TogglePreview, Some("OripixRoot")),
@@ -188,6 +198,29 @@ pub enum ConfirmAction {
     PermanentOverwrite { count: usize, recompress_all: bool, single_item: Option<u64> },
 }
 
+#[derive(Debug, Clone)]
+pub struct ToastState {
+    pub message: String,
+    pub is_error: bool,
+    pub seq: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteAction {
+    OpenFiles,
+    AddFolder,
+    TrySampleImage,
+    StartCompression,
+    TogglePreview,
+    CycleCompareMode,
+    ToggleTheme,
+    SwitchLanguage,
+    ToggleSendTo,
+    CheckUpdates,
+    OpenSettings,
+    ClearQueue,
+}
+
 pub struct PreviewState {
     pub source_id: Option<u64>,
     pub before_img: Option<Arc<RenderImage>>,
@@ -324,6 +357,10 @@ pub struct OripixView {
     pub active_dropdown: Option<DropdownKind>,
     pub context_menu: Option<ContextMenuState>,
     pub confirm_modal: Option<ConfirmAction>,
+    pub palette: CommandPaletteState,
+    pub sendto_registered: bool,
+    pub toast: Option<ToastState>,
+    toast_seq: u64,
 
     // Updater
     pub update_state: UpdateUiState,
@@ -397,6 +434,25 @@ impl OripixView {
             slider_bounds.insert(key, Rc::new(Cell::new(None)));
         }
 
+        let palette = CommandPaletteState::new(loc.get("palette.placeholder").to_string(), theme, cx);
+        let palette_input = palette.input.clone();
+        cx.subscribe_in(&palette_input, window, |this, _, event: &TextInputEvent, window, cx| {
+            match event {
+                TextInputEvent::Changed => {
+                    this.palette.selected_index = 0;
+                    cx.notify();
+                }
+                TextInputEvent::Submit => {
+                    this.execute_selected_palette_item(window, cx);
+                }
+                TextInputEvent::Escape => {
+                    this.close_command_palette(window, cx);
+                }
+            }
+        })
+        .detach();
+
+        let sendto_registered = sendto::is_registered();
         let initial_status = loc.get("status.ready").to_string();
 
         let mut view = Self {
@@ -430,6 +486,10 @@ impl OripixView {
             active_dropdown: None,
             context_menu: None,
             confirm_modal: None,
+            palette,
+            sendto_registered,
+            toast: None,
+            toast_seq: 0,
             update_state: UpdateUiState::Idle,
             update_available: None,
             update_busy: false,
@@ -462,6 +522,7 @@ impl OripixView {
             || self.settings_modal_open
             || self.update_modal_open
             || self.confirm_modal.is_some()
+            || self.palette.open
     }
 
     pub fn is_update_in_progress(&self) -> bool {
@@ -505,6 +566,7 @@ impl OripixView {
         self.suffix_input.update(cx, |inp, cx| inp.set_theme(t, cx));
         self.output_dir_input
             .update(cx, |inp, cx| inp.set_theme(t, cx));
+        self.palette.set_theme(t, cx);
         save_settings(&self.settings);
         cx.notify();
     }
@@ -516,11 +578,408 @@ impl OripixView {
         let placeholder = loc.get("output.folder_placeholder").to_string();
         self.output_dir_input
             .update(cx, |inp, cx| inp.set_placeholder(placeholder, cx));
+        self.palette
+            .set_placeholder(loc.get("palette.placeholder").to_string(), cx);
         if self.items.is_empty() && !self.is_running {
             self.status_message = loc.get("status.ready").to_string();
         }
         save_settings(&self.settings);
         cx.notify();
+    }
+
+    pub fn show_toast(&mut self, message: impl Into<String>, is_error: bool, cx: &mut Context<Self>) {
+        let msg = message.into();
+        self.toast_seq = self.toast_seq.wrapping_add(1);
+        let seq = self.toast_seq;
+        self.status_message = msg.clone();
+        self.toast = Some(ToastState {
+            message: msg,
+            is_error,
+            seq,
+        });
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(3200))
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.toast.as_ref().is_some_and(|t| t.seq == seq) {
+                    view.toast = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn toggle_sendto(&mut self, cx: &mut Context<Self>) {
+        let loc = self.loc();
+        let result = if sendto::is_registered() {
+            sendto::unregister().map(|_| loc.get("sendto.toast_unregistered").to_string())
+        } else {
+            sendto::register().map(|_| loc.get("sendto.toast_registered").to_string())
+        };
+        self.sendto_registered = sendto::is_registered();
+        match result {
+            Ok(msg) => self.show_toast(msg, false, cx),
+            Err(err) => self.show_toast(loc.fmt1("sendto.toast_failed", &err), true, cx),
+        }
+    }
+
+    pub fn load_sample_demo_image(&mut self, cx: &mut Context<Self>) {
+        let loc = self.loc();
+        match sample_image::ensure_sample_demo_png() {
+            Ok(path) => {
+                if !self.settings.is_preview_open {
+                    self.settings.is_preview_open = true;
+                    save_settings(&self.settings);
+                }
+                let key = engine::normalize_key(&path);
+                if let Some(existing_id) = self
+                    .items
+                    .iter()
+                    .find(|i| i.key == key)
+                    .map(|i| i.id)
+                {
+                    self.select_item(existing_id, cx);
+                    self.schedule_preview(cx);
+                } else {
+                    self.add_paths(vec![path], cx);
+                }
+                self.show_toast(loc.get("onboarding.sample_loaded"), false, cx);
+            }
+            Err(err) => {
+                self.show_toast(loc.fmt1("onboarding.sample_failed", &err), true, cx);
+            }
+        }
+    }
+
+    pub fn cycle_compare_mode(&mut self, cx: &mut Context<Self>) {
+        self.settings.preview_view_mode_index = (self.settings.preview_view_mode_index + 1) % 3;
+        if !self.settings.is_preview_open {
+            self.settings.is_preview_open = true;
+            self.schedule_preview(cx);
+        }
+        save_settings(&self.settings);
+        let label = self.preview_mode_label(self.settings.preview_view_mode_index);
+        self.show_toast(label, false, cx);
+    }
+
+    pub fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_dialog_open || self.is_update_in_progress() {
+            return;
+        }
+        self.active_dropdown = None;
+        self.context_menu = None;
+        self.confirm_modal = None;
+        self.settings_modal_open = false;
+        self.update_modal_open = false;
+        self.sendto_registered = sendto::is_registered();
+        self.palette.open(window, cx);
+        cx.notify();
+    }
+
+    pub fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.palette.open {
+            return;
+        }
+        self.palette.close(&self.focus_handle, window, cx);
+        cx.notify();
+    }
+
+    pub fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.open {
+            self.close_command_palette(window, cx);
+        } else {
+            self.open_command_palette(window, cx);
+        }
+    }
+
+    fn build_palette_items(&self) -> Vec<PaletteItem<PaletteAction>> {
+        let loc = self.loc();
+        let can_compress = !self.is_running && !self.items.is_empty();
+        let next_mode_idx = (self.settings.preview_view_mode_index + 1) % 3;
+        let next_mode_label = self.preview_mode_label(next_mode_idx);
+        let next_theme_label = loc.resolved.theme_label(!self.theme.is_dark);
+        let cur_lang_label = self.settings.language.native_label(&loc);
+        let sendto_title = if self.sendto_registered {
+            loc.get("palette.cmd.sendto_unregister").to_string()
+        } else {
+            loc.get("palette.cmd.sendto_register").to_string()
+        };
+
+        vec![
+            PaletteItem {
+                action: PaletteAction::OpenFiles,
+                title: loc.get("palette.cmd.open_files").to_string(),
+                subtitle: Some(loc.get("palette.cmd.open_files_sub").to_string()),
+                shortcut: Some("Ctrl+O"),
+                keywords: "open file add image png jpg webp ファイル 開く 追加 画像".into(),
+                enabled: !self.is_dialog_open,
+            },
+            PaletteItem {
+                action: PaletteAction::AddFolder,
+                title: loc.get("palette.cmd.add_folder").to_string(),
+                subtitle: Some(loc.get("palette.cmd.add_folder_sub").to_string()),
+                shortcut: None,
+                keywords: "folder directory batch add フォルダ 追加 ディレクトリ".into(),
+                enabled: !self.is_dialog_open,
+            },
+            PaletteItem {
+                action: PaletteAction::TrySampleImage,
+                title: loc.get("palette.cmd.try_sample").to_string(),
+                subtitle: Some(loc.get("palette.cmd.try_sample_sub").to_string()),
+                shortcut: None,
+                keywords: "sample demo try test preview ssimulacra2 サンプル 試す デモ".into(),
+                enabled: true,
+            },
+            PaletteItem {
+                action: PaletteAction::StartCompression,
+                title: loc.get("palette.cmd.compress_all").to_string(),
+                subtitle: Some(loc.get("palette.cmd.compress_all_sub").to_string()),
+                shortcut: Some("F5"),
+                keywords: "compress start run batch optimize 圧縮 実行 一括".into(),
+                enabled: can_compress,
+            },
+            PaletteItem {
+                action: PaletteAction::TogglePreview,
+                title: loc.get("palette.cmd.toggle_preview").to_string(),
+                subtitle: None,
+                shortcut: Some("Ctrl+P"),
+                keywords: "preview compare panel show hide プレビュー 比較 表示".into(),
+                enabled: true,
+            },
+            PaletteItem {
+                action: PaletteAction::CycleCompareMode,
+                title: loc.fmt1("palette.cmd.cycle_compare_mode", &next_mode_label),
+                subtitle: Some(loc.get("palette.cmd.cycle_compare_mode_sub").to_string()),
+                shortcut: None,
+                keywords: "compare split side diff heatmap mode 比較 スプリット 差分".into(),
+                enabled: true,
+            },
+            PaletteItem {
+                action: PaletteAction::ToggleTheme,
+                title: loc.fmt1("palette.cmd.toggle_theme", next_theme_label),
+                subtitle: None,
+                shortcut: None,
+                keywords: "theme dark light mode appearance テーマ ダーク ライト 外観".into(),
+                enabled: true,
+            },
+            PaletteItem {
+                action: PaletteAction::SwitchLanguage,
+                title: loc.fmt1("palette.cmd.switch_language", &cur_lang_label),
+                subtitle: Some(loc.get("palette.cmd.switch_language_sub").to_string()),
+                shortcut: None,
+                keywords: "language locale japanese english chinese thai spanish 言語 日本語 英語".into(),
+                enabled: true,
+            },
+            PaletteItem {
+                action: PaletteAction::ToggleSendTo,
+                title: sendto_title,
+                subtitle: Some(loc.get("palette.cmd.sendto_sub").to_string()),
+                shortcut: None,
+                keywords: "sendto explorer shell context menu shortcut 送る 登録 解除".into(),
+                enabled: true,
+            },
+            PaletteItem {
+                action: PaletteAction::CheckUpdates,
+                title: loc.get("palette.cmd.check_updates").to_string(),
+                subtitle: None,
+                shortcut: None,
+                keywords: "update release version check 更新 アップデート バージョン".into(),
+                enabled: !self.is_update_in_progress(),
+            },
+            PaletteItem {
+                action: PaletteAction::OpenSettings,
+                title: loc.get("palette.cmd.open_settings").to_string(),
+                subtitle: None,
+                shortcut: None,
+                keywords: "settings preferences threads options 設定 動作設定".into(),
+                enabled: true,
+            },
+            PaletteItem {
+                action: PaletteAction::ClearQueue,
+                title: loc.get("palette.cmd.clear_queue").to_string(),
+                subtitle: Some(loc.get("palette.cmd.clear_queue_sub").to_string()),
+                shortcut: None,
+                keywords: "clear reset remove list queue クリア リスト 削除".into(),
+                enabled: can_compress,
+            },
+        ]
+    }
+
+    fn execute_selected_palette_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.palette.open {
+            return;
+        }
+        let items = self.build_palette_items();
+        let filtered = command_palette::filter_items(&items, self.palette.query(cx));
+        if filtered.is_empty() {
+            return;
+        }
+        let pos = self.palette.selected_index.min(filtered.len() - 1);
+        let item = &items[filtered[pos]];
+        if !item.enabled {
+            return;
+        }
+        let action = item.action;
+        self.execute_palette_action(action, window, cx);
+    }
+
+    fn execute_palette_action(
+        &mut self,
+        action: PaletteAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_command_palette(window, cx);
+        match action {
+            PaletteAction::OpenFiles => self.open_add_files_dialog(cx),
+            PaletteAction::AddFolder => self.open_add_folder_dialog(cx),
+            PaletteAction::TrySampleImage => self.load_sample_demo_image(cx),
+            PaletteAction::StartCompression => self.request_start_compression(false, None, cx),
+            PaletteAction::TogglePreview => {
+                self.settings.is_preview_open = !self.settings.is_preview_open;
+                save_settings(&self.settings);
+                if self.settings.is_preview_open {
+                    self.schedule_preview(cx);
+                }
+                cx.notify();
+            }
+            PaletteAction::CycleCompareMode => self.cycle_compare_mode(cx),
+            PaletteAction::ToggleTheme => self.toggle_theme(cx),
+            PaletteAction::SwitchLanguage => {
+                self.active_dropdown = Some(DropdownKind::Language);
+                cx.notify();
+            }
+            PaletteAction::ToggleSendTo => self.toggle_sendto(cx),
+            PaletteAction::CheckUpdates => self.open_update_modal(true, cx),
+            PaletteAction::OpenSettings => {
+                self.sendto_registered = sendto::is_registered();
+                self.settings_modal_open = true;
+                cx.notify();
+            }
+            PaletteAction::ClearQueue => self.request_clear_all(cx),
+        }
+    }
+
+    fn on_palette_select_prev(
+        &mut self,
+        _: &PaletteSelectPrev,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let items = self.build_palette_items();
+        let len = command_palette::filter_items(&items, self.palette.query(cx)).len();
+        self.palette.move_selection(-1, len);
+        cx.notify();
+    }
+
+    fn on_palette_select_next(
+        &mut self,
+        _: &PaletteSelectNext,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let items = self.build_palette_items();
+        let len = command_palette::filter_items(&items, self.palette.query(cx)).len();
+        self.palette.move_selection(1, len);
+        cx.notify();
+    }
+
+    fn render_command_palette_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if !self.palette.open {
+            return None;
+        }
+        let loc = self.loc();
+        let items = self.build_palette_items();
+        let labels = PaletteLabels {
+            empty_message: loc.get("palette.empty").to_string(),
+            hint_navigate: loc.get("palette.hint_navigate").to_string(),
+            hint_run: loc.get("palette.hint_run").to_string(),
+            hint_close: loc.get("palette.hint_close").to_string(),
+        };
+        command_palette::render_command_palette(
+            &self.palette,
+            &items,
+            self.theme,
+            labels,
+            Self::close_command_palette,
+            Self::on_palette_select_prev,
+            Self::on_palette_select_next,
+            |this, pos, cx| {
+                if this.palette.selected_index != pos {
+                    this.palette.selected_index = pos;
+                    cx.notify();
+                }
+            },
+            Self::execute_palette_action,
+            cx,
+        )
+    }
+
+    fn render_toast_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let toast = self.toast.as_ref()?;
+        let t = self.theme;
+        let bg = if toast.is_error {
+            t.danger_bg
+        } else {
+            t.accent_soft
+        };
+        let border = if toast.is_error {
+            t.danger
+        } else {
+            t.accent_border
+        };
+        let fg = if toast.is_error {
+            t.danger
+        } else {
+            t.text_primary
+        };
+        let msg = toast.message.clone();
+
+        Some(
+            div()
+                .id("oripix-toast")
+                .w_full()
+                .px(px(12.0))
+                .py(px(5.0))
+                .bg(bg)
+                .border_b_1()
+                .border_color(border)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(11.5))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(fg)
+                        .truncate()
+                        .child(msg),
+                )
+                .child(
+                    div()
+                        .id("btn-dismiss-toast")
+                        .flex_shrink_0()
+                        .px(px(5.0))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .text_size(px(11.5))
+                        .text_color(t.text_secondary)
+                        .cursor(CursorStyle::PointingHand)
+                        .hover(move |s| s.bg(t.card_hover).text_color(t.text_primary))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toast = None;
+                            cx.notify();
+                        }))
+                        .child("×"),
+                ),
+        )
     }
 
     pub fn select_preset(&mut self, kind: PresetKind, cx: &mut Context<Self>) {
@@ -1916,6 +2375,19 @@ impl OripixView {
     // Action & Pointer Handlers
     // ========================================================================
 
+    fn on_action_open_files(&mut self, _: &OpenFiles, _: &mut Window, cx: &mut Context<Self>) {
+        self.open_add_files_dialog(cx);
+    }
+
+    fn on_action_toggle_palette(
+        &mut self,
+        _: &ToggleCommandPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_command_palette(window, cx);
+    }
+
     fn on_action_paste(&mut self, _: &PasteClipboard, _: &mut Window, cx: &mut Context<Self>) {
         self.paste_from_clipboard(cx);
     }
@@ -1930,6 +2402,9 @@ impl OripixView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_modal_blocking() {
+            return;
+        }
         self.settings.is_preview_open = !self.settings.is_preview_open;
         save_settings(&self.settings);
         if self.settings.is_preview_open {
@@ -1939,15 +2414,22 @@ impl OripixView {
     }
 
     fn on_action_start(&mut self, _: &StartCompression, _: &mut Window, cx: &mut Context<Self>) {
+        if self.is_modal_blocking() {
+            return;
+        }
         self.request_start_compression(false, None, cx);
     }
 
     fn on_action_cancel_or_close(
         &mut self,
         _: &CancelOrClose,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.palette.open {
+            self.close_command_palette(window, cx);
+            return;
+        }
         if self.active_dropdown.is_some() {
             self.active_dropdown = None;
             cx.notify();
@@ -2218,6 +2700,7 @@ impl OripixView {
 
         let theme_icon = if t.is_dark { "☀" } else { "🌙" };
         let theme_tip: SharedString = loc.resolved.theme_label(!t.is_dark).into();
+        let palette_tip: SharedString = loc.get("toolbar.palette_tooltip").to_string().into();
         let paste_tip: SharedString = loc.get("toolbar.paste_tooltip").to_string().into();
         let preview_tip: SharedString = loc.get("toolbar.preview_tooltip").to_string().into();
         let settings_tip: SharedString = loc.get("toolbar.settings_tooltip").to_string().into();
@@ -2287,13 +2770,44 @@ impl OripixView {
                         cx.listener(|this, _, _, cx| this.paste_from_clipboard(cx)),
                     )),
             )
-            // Right: Update icon, Theme toggle, Preview toggle, Settings
+            // Right: Command Palette, Update icon, Theme toggle, Preview toggle, Settings
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(5.0))
                     .flex_shrink_0()
+                    .child(
+                        div()
+                            .id("btn-palette-toolbar")
+                            .flex_shrink_0()
+                            .h(px(28.0))
+                            .px(px(7.0))
+                            .rounded(px(6.0))
+                            .bg(if self.palette.open { t.accent } else { t.card_bg })
+                            .border_1()
+                            .border_color(if self.palette.open { t.accent } else { t.border })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor(CursorStyle::PointingHand)
+                            .hover(move |s| s.bg(t.card_hover).border_color(t.accent))
+                            .tooltip(move |_, cx| SimpleTooltip::build(palette_tip.clone(), t, cx))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_command_palette(window, cx);
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(if self.palette.open {
+                                        t.accent_text
+                                    } else {
+                                        t.text_primary
+                                    })
+                                    .child(">_"),
+                            ),
+                    )
                     .child(
                         div()
                             .id("btn-update-toolbar")
@@ -2384,6 +2898,7 @@ impl OripixView {
                         cx.listener(|this, _, _, cx| {
                             this.active_dropdown = None;
                             this.context_menu = None;
+                            this.sendto_registered = sendto::is_registered();
                             this.settings_modal_open = !this.settings_modal_open;
                             cx.notify();
                         }),
@@ -2585,20 +3100,22 @@ impl OripixView {
                     .flex()
                     .flex_col()
                     .when(self.items.is_empty(), |el| {
+                        let sample_tip: SharedString =
+                            loc.get("onboarding.try_sample_tooltip").to_string().into();
                         el.items_center()
                             .justify_center()
-                            .p(px(18.0))
-                            .gap(px(8.0))
+                            .p(px(14.0))
+                            .gap(px(6.0))
                             .child(
                                 div()
-                                    .text_size(px(14.5))
+                                    .text_size(px(14.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(t.text_primary)
                                     .child(loc.get("queue.drop_title").to_string()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(11.5))
                                     .text_color(t.text_muted)
                                     .child(loc.get("queue.drop_subtitle").to_string()),
                             )
@@ -2607,7 +3124,19 @@ impl OripixView {
                                     .mt(px(4.0))
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.0))
+                                    .flex_wrap()
+                                    .justify_center()
+                                    .gap(px(7.0))
+                                    .child(toolbar_btn(
+                                        "btn-empty-try-sample",
+                                        loc.get("onboarding.try_sample"),
+                                        Some(sample_tip),
+                                        true,
+                                        t,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.load_sample_demo_image(cx);
+                                        }),
+                                    ))
                                     .child(toolbar_btn(
                                         "btn-empty-select-images",
                                         loc.get("queue.select_images"),
@@ -2623,6 +3152,30 @@ impl OripixView {
                                         false,
                                         t,
                                         cx.listener(|this, _, _, cx| this.open_add_folder_dialog(cx)),
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .mt(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .justify_center()
+                                    .gap(px(12.0))
+                                    .child(shortcut_hint(
+                                        "Ctrl+O",
+                                        loc.get("onboarding.shortcut_open"),
+                                        t,
+                                    ))
+                                    .child(shortcut_hint(
+                                        "Ctrl+K",
+                                        loc.get("onboarding.shortcut_palette"),
+                                        t,
+                                    ))
+                                    .child(shortcut_hint(
+                                        "F5",
+                                        loc.get("onboarding.shortcut_compress"),
+                                        t,
                                     )),
                             )
                     })
@@ -3615,6 +4168,8 @@ impl Render for OripixView {
             .flex()
             .flex_col()
             .overflow_hidden()
+            .on_action(cx.listener(Self::on_action_open_files))
+            .on_action(cx.listener(Self::on_action_toggle_palette))
             .on_action(cx.listener(Self::on_action_paste))
             .on_action(cx.listener(Self::on_action_copy))
             .on_action(cx.listener(Self::on_action_toggle_preview))
@@ -3638,8 +4193,9 @@ impl Render for OripixView {
                 }
                 cx.notify();
             }))
-            // Main 3-row layout: Toolbar / Workspace / Bottom bar
+            // Main layout: Toolbar / Inline Toast / Workspace / Bottom bar
             .child(self.render_toolbar(cx))
+            .children(self.render_toast_banner(cx))
             .child(
                 div()
                     .flex_1()
@@ -3657,6 +4213,7 @@ impl Render for OripixView {
             .children(self.render_confirm_modal(cx))
             .children(self.render_dropdown_overlay(cx))
             .children(self.render_context_menu_overlay(vp, cx))
+            .children(self.render_command_palette_overlay(cx))
             .when(self.is_dialog_open, |el| {
                 // Occlude main UI while native #32770 dialog is open
                 el.child(
@@ -3750,6 +4307,21 @@ fn compact_preview_btn(
         })
         .on_click(on_click)
         .child(label_str)
+}
+
+fn shortcut_hint(keys: &str, label: &str, t: Theme) -> impl IntoElement {
+    let text = label.to_string();
+    div()
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .child(keycap(keys, t))
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(t.text_muted)
+                .child(text),
+        )
 }
 
 fn zoom_btn(
