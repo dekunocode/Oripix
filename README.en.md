@@ -3,30 +3,38 @@
 [日本語](README.md) | **English** | [简体中文](README.zh-CN.md)
 
 **Keep the look. Drop the weight.**  
-A fast, lightweight desktop image compressor and converter for Windows featuring SSIMULACRA2 perceptual auto-optimization and scenario-based presets — rewritten in v2.0.0 with pure **Rust + GPUI 0.3.0**.
+A fast, lightweight desktop image compressor and converter for Windows featuring SSIMULACRA2 perceptual auto-optimization, target-size presets, and pure **Rust + GPUI 0.3.0**.
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D4?style=flat-square)
 ![Stack](https://img.shields.io/badge/Stack-Rust%20%2B%20GPUI%200.3.0-orange?style=flat-square)
-![Distribution](https://img.shields.io/badge/Distribution-Single%20Portable%20.exe%20(~16%20MB)-2ea44f?style=flat-square)
+![Distribution](https://img.shields.io/badge/Distribution-Single%20Portable%20.exe%20(~16.5%20MB)-2ea44f?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT%20(No%20GPL)-blue?style=flat-square)
 
 ---
 
 ![Oripix Advanced Mode & Diff Heatmap (English)](docs/images/advanced-en.png)
 
-## What's New in v2.0.0
+## What's New in v2.1.0
 
-- **Full Rewrite in Rust + GPUI 0.3.0**: Replaced the .NET / Avalonia UI and FFI layer with a pure Rust desktop app that statically links `oripix-core` directly.
-- **~16 MB Single Portable `.exe` (Down from 48.8 MB in v1.x — 67% Smaller)**: Zero managed runtime overhead while staying a self-contained single executable with no installer or redistributables required.
-- **Instant Startup & GPU-Accelerated UI**: Powered by Direct3D 11 via GPUI 0.3.0 for near-instant launch, responsive previews, and built-in Light / Dark theme switching.
-- **SHA-256 Verified In-App Self-Updater**: Check for updates from the toolbar and update in one click with mandatory `SHA256SUMS.txt` integrity verification against GitHub Releases.
+- **Target File Size (KB) Binary Search & Blog / Social / Email Presets**: Set a KB budget and max long edge to automatically binary-search quality to fit. Added one-click presets for **Blog / Web** (`WebP · 1600px · ≤250 KB`), **X / Social** (`WebP/JPEG · 2048px · ≤500 KB`), and **Email Attach** (`JPEG · 1600px · ≤200 KB`).
+- **Savings Sort & Single-Image Recompress Gallery**: Sort the queue by **Added Order**, **Savings: High → Low / Low → High**, or **Size: Largest First**, and click **Recompress This** directly in the preview pane to fine-tune any single image.
+- **5-Second Clipboard Flow (`Ctrl+V` → Compress → `Ctrl+C`)**: Paste a screenshot or image from the clipboard for instant compression preview, then press `Ctrl+C` (`CF_DIB`) to copy the compressed image right back to the clipboard.
+- **Command Palette (`Ctrl+K`)**: Fuzzy-search and run presets, clipboard actions, theme/language switches, compression, and SendTo registration in English or Japanese.
+- **Explorer "Send to" Registration / Removal**: Toggle right-click **Send to → Oripix** integration in one click from **Settings** or the Command Palette.
+- **First-Run Sample Onboarding**: No image handy? Click **Try Sample Image** on the empty screen to generate a synthetic demo PNG and immediately explore SSIMULACRA2 and split comparison.
+
+## Core Architecture (Since v2.0.0)
+
+- **Pure Rust + GPUI 0.3.0**: Statically links `oripix-core` with Direct3D 11 GPU-accelerated rendering and built-in Light / Dark theme switching.
+- **~16.5 MB Single Portable `.exe`**: Zero managed runtime or VC++ Redistributable required (down ~66% from v1.x's 48.8 MB).
+- **SHA-256 Verified In-App Self-Updater**: Check GitHub Releases and safely update with mandatory `SHA256SUMS.txt` verification.
 
 ## Why Oripix?
 
 - **Perceptual Auto-Optimization (Smart Auto / SSIMULACRA2)**  
   Uses [`fast-ssim2`](https://crates.io/crates/fast-ssim2) to search for the smallest encoding that stays visually indistinguishable from the original—complete with text/UI edge detection, PNG quality-guarded lossless fallback, and automatic JPEG 4:4:4 chroma promotion when needed.
-- **7 Scenario Presets + Simple / Advanced Switcher**  
-  Start fast in **Simple** mode by picking a purpose-built card, or switch to **Advanced** mode anytime to fine-tune per-format quality, palette color count, chroma subsampling, optimization level, and metadata policies.
+- **8 Scenario Presets + Simple / Advanced Switcher**  
+  Start fast in **Simple** mode by picking a purpose-built card, or switch to **Advanced** mode anytime to fine-tune target file size (KB), max long edge, per-format quality, palette color count, chroma subsampling, optimization level, and metadata policies.
 - **Live Before / After Comparison Preview**  
   Inspect compression results interactively with **Split Compare**, **Side-by-Side**, and **Diff Heatmap** (`Changed %` & `Max Δ`), synced zoom/pan, hold-`Space` flicker compare, and `Ctrl+C` compressed image copy.
 - **Auto Best Format & WebP Suggestion**  
@@ -34,13 +42,13 @@ A fast, lightweight desktop image compressor and converter for Windows featuring
 - **Real-Time 6-Language UI Switcher**  
   Switch instantly without restarting between `Auto`, `日本語`, `English`, `简体中文`, `繁體中文`, `ไทย`, and `Español` from the **Settings** menu.
 - **100% Offline, Single Portable `.exe`, Permissive Licenses Only**  
-  Your images never leave your PC (network access is used only when checking or downloading app updates from GitHub Releases). Distributed as a ~16 MB single portable `.exe` with no installer, no runtime setup, and no VC++ Redistributable required. Every dependency uses a permissive license (MIT / Apache-2.0 / BSD / Zlib / IJG); **zero GPL/LGPL/AGPL/MPL crates**.
+  Your images never leave your PC (network access is used only when checking or downloading app updates from GitHub Releases). Distributed as a ~16.5 MB single portable `.exe` with no installer, no runtime setup, and no VC++ Redistributable required. Every dependency uses a permissive license (MIT / Apache-2.0 / BSD / Zlib / IJG); **zero GPL/LGPL/AGPL/MPL crates**.
 
 ---
 
 ## Simple Mode & Split Comparison (Japanese UI)
 
-Screenshot of **Simple** mode with the 7 scenario cards, live **Split Compare**, perceptual quality badge, and completed batch summary banner:
+Screenshot of **Simple** mode with the scenario cards, target-size preset, live **Split Compare**, perceptual quality badge, and completed batch summary banner:
 
 ![Oripix Simple Mode & Split Comparison (Japanese)](docs/images/hero-ja.png)
 
@@ -51,8 +59,9 @@ Screenshot of **Simple** mode with the 7 scenario cards, live **Split Compare**,
 | Preset | Smart Auto | Best For / Key Behavior |
 |---|---|---|
 | **Smart Auto** | ON (Target 83) | General-purpose perceptual optimization across JPEG / PNG / WebP while preserving color profiles (`iCCP`/`sRGB`). |
-| **Social & Chat** | ON (Target 80) | Fast sharing on X, Instagram, Slack, or Discord; **strips EXIF / GPS and personal metadata**. |
-| **Web & Blog** | ON (Target 76) | Automatically **converts to WebP** to shrink web payloads and improve page load speed. |
+| **Blog / Web** | ON (Target 78) | **WebP · Max 1600px · Target ≤250 KB** to shrink web payloads and improve page load speed. |
+| **X / Social** | ON (Target 80) | **Auto WebP/JPEG · Max 2048px · Target ≤500 KB**; strips EXIF / GPS and personal metadata. |
+| **Email Attach** | ON (Target 78) | **JPEG · Max 1600px · Target ≤200 KB** to reliably fit strict email attachment limits. |
 | **UI & Screenshots** | ON (Target 88) | Stronger text/UI edge protection to keep screenshots, diagrams, and crisp typography sharp. |
 | **Photo Archive** | ON (Target 89) | Near-lossless visual quality while keeping **all EXIF and color profiles**. |
 | **Print & Scan** | OFF (Lossless) | Zero-loss optimization (PNG / TIFF Deflate) with full metadata preserved. |
@@ -97,12 +106,13 @@ Screenshot of **Simple** mode with the 7 scenario cards, live **Split Compare**,
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl+V` | Paste clipboard images or image files into the queue |
-| `Ctrl+C` | Copy the compressed preview image to the clipboard |
+| `Ctrl+K` | Open the Command Palette (English / Japanese search) |
+| `Ctrl+V` | Paste clipboard images or image files into the queue (instant preview) |
+| `Ctrl+C` | Copy the compressed preview image to the clipboard (`CF_DIB`) |
 | `Ctrl+P` | Show or hide the comparison preview pane |
 | `Space` (hold) | Temporarily show the original image in preview (flicker compare) |
 | `F5` | Run batch compression |
-| `Esc` | Cancel running compression |
+| `Esc` | Cancel running compression / close palette |
 | `Delete` | Remove the selected item from the queue |
 
 ---
