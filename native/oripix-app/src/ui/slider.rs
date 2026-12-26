@@ -10,6 +10,7 @@ use crate::ui::theme::Theme;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SliderId {
     TargetSsim2,
+    TargetSizeKb,
     MaxColors,
     Dithering,
     OptimizationLevel,
@@ -22,6 +23,7 @@ impl SliderId {
     pub fn range_and_step(self) -> (f64, f64, f64) {
         match self {
             Self::TargetSsim2 => (65.0, 95.0, 1.0),
+            Self::TargetSizeKb => (50.0, 2000.0, 10.0),
             Self::MaxColors => (2.0, 256.0, 1.0),
             Self::Dithering => (0.0, 100.0, 5.0),
             Self::OptimizationLevel => (0.0, 6.0, 1.0),

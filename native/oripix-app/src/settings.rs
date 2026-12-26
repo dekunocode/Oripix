@@ -20,6 +20,9 @@ fn default_true() -> bool {
 fn default_target_ssim2() -> f64 {
     83.0
 }
+fn default_target_size_kb() -> u32 {
+    250
+}
 fn default_max_colors() -> i32 {
     256
 }
@@ -71,6 +74,19 @@ pub struct AppSettings {
 
     #[serde(default, alias = "is_advanced_mode")]
     pub is_advanced_mode: bool,
+
+    // Target Size (KB) & Long-Edge Resize (v2.1.0)
+    #[serde(default, alias = "target_size_enabled")]
+    pub target_size_enabled: bool,
+
+    #[serde(default = "default_target_size_kb", alias = "target_size_kb")]
+    pub target_size_kb: u32,
+
+    #[serde(default, alias = "max_long_edge")]
+    pub max_long_edge: u32,
+
+    #[serde(default, alias = "queue_sort_index")]
+    pub queue_sort_index: usize,
 
     // PNG
     #[serde(default = "default_true", alias = "lossy_enabled")]
@@ -184,6 +200,10 @@ impl Default for AppSettings {
             target_ssim2: 83.0,
             text_guard_index: 0,
             is_advanced_mode: false,
+            target_size_enabled: false,
+            target_size_kb: 250,
+            max_long_edge: 0,
+            queue_sort_index: 0,
             lossy_enabled: true,
             max_colors: 256,
             dithering_percent: 100,
@@ -228,6 +248,9 @@ impl AppSettings {
             83.0
         };
         self.text_guard_index = self.text_guard_index.min(2);
+        self.target_size_kb = self.target_size_kb.clamp(10, 20_000);
+        self.max_long_edge = self.max_long_edge.min(16_384);
+        self.queue_sort_index = self.queue_sort_index.min(3);
         self.max_colors = self.max_colors.clamp(2, 256);
         self.dithering_percent = self.dithering_percent.clamp(0, 100);
         self.optimization_level = self.optimization_level.clamp(0, 6);
@@ -260,6 +283,9 @@ impl AppSettings {
         self.target_ssim2 = def.target_ssim2 as f64;
         self.text_guard_index = def.text_guard_index;
         self.output_format_index = def.output_format_index;
+        self.target_size_enabled = def.target_size_enabled;
+        self.target_size_kb = def.target_size_kb;
+        self.max_long_edge = def.max_long_edge;
         self.lossy_enabled = def.lossy_enabled;
         self.max_colors = def.max_colors as i32;
         self.dithering_percent = def.dithering_percent;
@@ -435,7 +461,33 @@ mod tests {
         let bom_loaded = load_settings_from(&bom_file);
         assert_eq!(bom_loaded.language, AppLanguage::Spanish);
         assert_eq!(bom_loaded.theme, ThemeMode::Dark);
+        assert!(!bom_loaded.target_size_enabled);
+        assert_eq!(bom_loaded.target_size_kb, 250);
+        assert_eq!(bom_loaded.max_long_edge, 0);
+        assert_eq!(bom_loaded.queue_sort_index, 0);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v210_presets_configure_expected_target_size_and_resize() {
+        let mut s = AppSettings::default();
+        s.apply_preset(PresetKind::BlogWeb);
+        assert!(s.target_size_enabled);
+        assert_eq!(s.target_size_kb, 250);
+        assert_eq!(s.max_long_edge, 1600);
+        assert_eq!(s.output_format_index, 3); // WebP
+
+        s.apply_preset(PresetKind::SnsShare);
+        assert!(s.target_size_enabled);
+        assert_eq!(s.target_size_kb, 500);
+        assert_eq!(s.max_long_edge, 2048);
+        assert_eq!(s.output_format_index, 5); // Auto WebP/JPEG
+
+        s.apply_preset(PresetKind::MailAttach);
+        assert!(s.target_size_enabled);
+        assert_eq!(s.target_size_kb, 200);
+        assert_eq!(s.max_long_edge, 1600);
+        assert_eq!(s.output_format_index, 2); // JPEG
     }
 }

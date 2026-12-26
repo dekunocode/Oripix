@@ -3,6 +3,7 @@ pub mod jpeg_codec;
 pub mod perceptual;
 pub mod png_codec;
 pub mod smart;
+pub mod target_size;
 pub mod tiff_codec;
 pub mod types;
 pub mod webp_codec;
@@ -150,7 +151,11 @@ pub fn compress_image(input: &[u8], req: &CompressRequest) -> CompressResult {
         );
     };
 
-    let mut result = if req.smart.mode != SMART_MODE_OFF {
+    let mut result = if let Some(target_res) =
+        target_size::compress_with_resize_or_target(input, in_fmt, out_fmt, req)
+    {
+        target_res
+    } else if req.smart.mode != SMART_MODE_OFF {
         smart::compress_smart(input, in_fmt, out_fmt, req)
     } else {
         match (in_fmt, out_fmt) {

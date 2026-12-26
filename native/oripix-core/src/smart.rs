@@ -233,7 +233,25 @@ pub fn compress_smart(
         return make_cancelled(out_fmt);
     }
 
-    let analysis = analyze_frame(&frame);
+    compress_smart_frame(input, in_fmt, out_fmt, &frame, req, false)
+}
+
+pub(crate) fn compress_smart_frame(
+    input: &[u8],
+    in_fmt: ImageFormat,
+    out_fmt: ImageFormat,
+    frame: &DecodedFrame,
+    req: &CompressRequest,
+    resized: bool,
+) -> CompressResult {
+    let fast_preview = req.smart.mode == SMART_MODE_FAST_PREVIEW;
+    let fast_flag = if fast_preview {
+        DECISION_FAST_PREVIEW_ESTIMATE
+    } else {
+        0
+    };
+
+    let analysis = analyze_frame(frame);
     let (effective_target, text_guard_active) = resolve_target_and_guard(req, analysis);
     let mut base_flags = DECISION_SMART_USED | fast_flag;
     if text_guard_active {
@@ -241,12 +259,13 @@ pub fn compress_smart(
     }
 
     let policy = parse_metadata_policy(req.metadata_policy);
+    let effective_in_fmt = if resized { ImageFormat::Auto } else { in_fmt };
 
     if req.smart.format_auto_select != 0 && req.output_format == ImageFormat::Auto as u32 {
         return compress_auto_select_format(
             input,
-            in_fmt,
-            &frame,
+            effective_in_fmt,
+            frame,
             req,
             policy,
             analysis,
@@ -260,8 +279,8 @@ pub fn compress_smart(
     match out_fmt {
         ImageFormat::Jpeg => compress_jpeg_smart(
             input,
-            in_fmt,
-            &frame,
+            effective_in_fmt,
+            frame,
             req,
             policy,
             effective_target,
@@ -271,8 +290,8 @@ pub fn compress_smart(
         ),
         ImageFormat::WebP => compress_webp_smart(
             input,
-            in_fmt,
-            &frame,
+            effective_in_fmt,
+            frame,
             req,
             policy,
             analysis,
@@ -282,8 +301,8 @@ pub fn compress_smart(
         ),
         ImageFormat::Png => compress_png_smart(
             input,
-            in_fmt,
-            &frame,
+            effective_in_fmt,
+            frame,
             req,
             policy,
             analysis,
@@ -291,6 +310,33 @@ pub fn compress_smart(
             fast_preview,
             base_flags,
         ),
+        ImageFormat::Tiff => {
+            let output = match encode_frame_to_tiff(frame, req.options.tiff) {
+                Ok(b) => b,
+                Err(msg) => return make_error_result(StatusCode::ErrEncodeFailed, &msg),
+            };
+            let out_ct = if frame.has_alpha {
+                ColorTypeCode::Rgba
+            } else {
+                ColorTypeCode::Rgb
+            };
+            build_success_result(
+                input.len(),
+                output,
+                false,
+                req,
+                ImageFormat::Tiff,
+                frame.width,
+                frame.height,
+                frame.original_color_type,
+                out_ct,
+                0,
+                0,
+                100.0,
+                0.0,
+                base_flags,
+            )
+        }
         _ => make_error_result(
             StatusCode::ErrUnsupportedFormat,
             "Unsupported smart optimization output format",
@@ -1135,6 +1181,8 @@ mod tests {
                 target_ssim2,
                 min_quality: 0.0,
                 max_quality: 0.0,
+                target_size_bytes: 0,
+                max_long_edge: 0,
             },
             cancel_flag: ptr::null(),
             progress_cb: None,

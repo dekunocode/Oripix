@@ -1,6 +1,6 @@
 use core::ffi::c_void;
 
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 
 pub const CAP_PNG: u32 = 1 << 0;
 pub const CAP_JPEG: u32 = 1 << 1;
@@ -27,6 +27,9 @@ pub const DECISION_TEXT_GUARD_APPLIED: u32 = 1 << 4;
 pub const DECISION_FAST_PREVIEW_ESTIMATE: u32 = 1 << 5;
 pub const DECISION_METRIC_COMPUTED: u32 = 1 << 6;
 pub const DECISION_FORMAT_AUTO_SELECTED: u32 = 1 << 7;
+pub const DECISION_TARGET_SIZE_USED: u32 = 1 << 8;
+pub const DECISION_TARGET_SIZE_UNREACHABLE: u32 = 1 << 9;
+pub const DECISION_RESIZED: u32 = 1 << 10;
 
 #[repr(i32)]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -133,6 +136,8 @@ pub struct SmartOptions {
     pub target_ssim2: f32,
     pub min_quality: f32,
     pub max_quality: f32,
+    pub target_size_bytes: u32,
+    pub max_long_edge: u32,
 }
 
 pub type ProgressCallback =

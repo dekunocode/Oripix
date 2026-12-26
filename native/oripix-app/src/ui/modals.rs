@@ -846,6 +846,26 @@ impl OripixView {
                 (0..5).map(|i| self.filter_label(i)).collect(),
                 self.selected_filter_index,
             ),
+            DropdownKind::Sort => (
+                loc.get("queue.sort_label").to_string(),
+                (0..4).map(|i| self.sort_label(i)).collect(),
+                self.settings.queue_sort_index,
+            ),
+            DropdownKind::MaxLongEdge => {
+                let edges = Self::max_long_edge_options();
+                let sel = edges
+                    .iter()
+                    .position(|&e| e == self.settings.max_long_edge)
+                    .unwrap_or(0);
+                (
+                    loc.get("panel.max_long_edge").to_string(),
+                    edges
+                        .into_iter()
+                        .map(|e| self.max_long_edge_label(e))
+                        .collect(),
+                    sel,
+                )
+            }
             DropdownKind::PreviewMode => (
                 loc.get("toolbar.preview").to_string(),
                 (0..3).map(|i| self.preview_mode_label(i)).collect(),
@@ -1059,6 +1079,18 @@ impl OripixView {
         match kind {
             DropdownKind::Filter => {
                 self.selected_filter_index = idx.min(4);
+            }
+            DropdownKind::Sort => {
+                self.settings.queue_sort_index = idx.min(3);
+                save_settings(&self.settings);
+            }
+            DropdownKind::MaxLongEdge => {
+                let edges = Self::max_long_edge_options();
+                if let Some(&edge) = edges.get(idx) {
+                    self.settings.max_long_edge = edge;
+                    self.mark_custom_and_refresh(cx);
+                }
+                return;
             }
             DropdownKind::PreviewMode => {
                 self.settings.preview_view_mode_index = idx.min(2);

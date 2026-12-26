@@ -13,10 +13,13 @@ use gpui::{
     Point, RenderImage, ScrollEvent, SharedString, Window, actions, div, img, prelude::*, px,
     rgba,
 };
-use oripix_core::types::{ColorTypeCode, ImageFormat, StatusCode};
+use oripix_core::types::{
+    ColorTypeCode, DECISION_RESIZED, DECISION_TARGET_SIZE_UNREACHABLE, ImageFormat, StatusCode,
+};
 
 use crate::engine::{
     self, CompressionConfig, CompressionOutput, DecodedRgba, DiffMetrics, OutputConfig, OutputMode,
+    QueueSortMode,
 };
 use crate::i18n::{AppLanguage, Localizer};
 use crate::presets::PresetKind;
@@ -115,6 +118,8 @@ pub struct QueueItem {
     pub output_format: Option<ImageFormat>,
     pub width: u32,
     pub height: u32,
+    pub output_width: Option<u32>,
+    pub output_height: Option<u32>,
     pub original_color: ColorTypeCode,
     pub output_color: ColorTypeCode,
     pub palette_colors: u16,
@@ -173,6 +178,8 @@ pub enum UpdateUiState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DropdownKind {
     Filter,
+    Sort,
+    MaxLongEdge,
     PreviewMode,
     PreviewBackdrop,
     OutputFormat,
@@ -209,8 +216,15 @@ pub struct ToastState {
 pub enum PaletteAction {
     OpenFiles,
     AddFolder,
+    PasteClipboard,
+    CopyPreview,
     TrySampleImage,
+    PresetSmartAuto,
+    PresetBlogWeb,
+    PresetSnsShare,
+    PresetMailAttach,
     StartCompression,
+    RecompressSelected,
     TogglePreview,
     CycleCompareMode,
     ToggleTheme,
@@ -230,6 +244,8 @@ pub struct PreviewState {
     pub after_bytes: Option<Vec<u8>>,
     pub after_format: ImageFormat,
     pub img_size: (u32, u32),
+    pub out_img_size: (u32, u32),
+    pub target_size_kb: Option<u32>,
     pub original_size: u64,
     pub output_size: Option<u64>,
     pub status: Option<StatusCode>,
@@ -257,6 +273,8 @@ impl Default for PreviewState {
             after_bytes: None,
             after_format: ImageFormat::Auto,
             img_size: (0, 0),
+            out_img_size: (0, 0),
+            target_size_kb: None,
             original_size: 0,
             output_size: None,
             status: None,
@@ -307,6 +325,8 @@ struct PreviewResult {
     after_bytes: Option<Vec<u8>>,
     after_format: ImageFormat,
     img_size: (u32, u32),
+    out_img_size: (u32, u32),
+    target_size_kb: Option<u32>,
     original_size: u64,
     out: CompressionOutput,
     elapsed_ms: u64,
@@ -345,6 +365,7 @@ pub struct OripixView {
     // Text inputs
     pub suffix_input: Entity<TextInput>,
     pub output_dir_input: Entity<TextInput>,
+    pub target_kb_input: Entity<TextInput>,
 
     // Sliders
     pub active_slider: Option<SliderId>,
@@ -421,9 +442,64 @@ impl OripixView {
         })
         .detach();
 
+        let target_kb_initial = settings.target_size_kb.to_string();
+        let target_kb_input = cx.new(|cx| {
+            TextInput::new(
+                "target-kb-input",
+                "250",
+                target_kb_initial,
+                26.0,
+                theme,
+                cx,
+            )
+        });
+        cx.subscribe_in(&target_kb_input, window, |this, input, event: &TextInputEvent, window, cx| {
+            match event {
+                TextInputEvent::Changed => {
+                    let raw = input.read(cx).text().trim().to_string();
+                    if let Ok(kb) = raw.parse::<u32>()
+                        && (10..=20_000).contains(&kb)
+                        && (this.settings.target_size_kb != kb || !this.settings.target_size_enabled)
+                    {
+                        this.settings.target_size_kb = kb;
+                        this.settings.target_size_enabled = true;
+                        this.settings.preset = PresetKind::Custom;
+                        save_settings(&this.settings);
+                        this.schedule_preview(cx);
+                        cx.notify();
+                    }
+                }
+                TextInputEvent::Submit => {
+                    let raw = input.read(cx).text().trim().to_string();
+                    if let Ok(kb) = raw.parse::<u32>() {
+                        let clamped = kb.clamp(10, 20_000);
+                        this.settings.target_size_kb = clamped;
+                        this.settings.target_size_enabled = true;
+                        this.settings.preset = PresetKind::Custom;
+                        save_settings(&this.settings);
+                        this.schedule_preview(cx);
+                    }
+                    let synced = this.settings.target_size_kb.to_string();
+                    this.target_kb_input
+                        .update(cx, |inp, cx| inp.set_text_silent(synced, cx));
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                }
+                TextInputEvent::Escape => {
+                    let synced = this.settings.target_size_kb.to_string();
+                    this.target_kb_input
+                        .update(cx, |inp, cx| inp.set_text_silent(synced, cx));
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+
         let mut slider_bounds = HashMap::new();
         for key in [
             "slider-ssim2",
+            "slider-target-kb",
             "slider-colors",
             "slider-dither",
             "slider-oxipng",
@@ -478,6 +554,7 @@ impl OripixView {
             status_message: initial_status,
             suffix_input,
             output_dir_input,
+            target_kb_input,
             active_slider: None,
             slider_bounds,
             is_dialog_open: false,
@@ -565,6 +642,8 @@ impl OripixView {
         let t = self.theme;
         self.suffix_input.update(cx, |inp, cx| inp.set_theme(t, cx));
         self.output_dir_input
+            .update(cx, |inp, cx| inp.set_theme(t, cx));
+        self.target_kb_input
             .update(cx, |inp, cx| inp.set_theme(t, cx));
         self.palette.set_theme(t, cx);
         save_settings(&self.settings);
@@ -727,11 +806,59 @@ impl OripixView {
                 enabled: !self.is_dialog_open,
             },
             PaletteItem {
+                action: PaletteAction::PasteClipboard,
+                title: loc.get("palette.cmd.paste_clipboard").to_string(),
+                subtitle: Some(loc.get("palette.cmd.paste_clipboard_sub").to_string()),
+                shortcut: Some("Ctrl+V"),
+                keywords: "paste clipboard screenshot dib image 貼り付け クリップボード スクショ".into(),
+                enabled: !self.is_dialog_open,
+            },
+            PaletteItem {
+                action: PaletteAction::CopyPreview,
+                title: loc.get("palette.cmd.copy_preview").to_string(),
+                subtitle: Some(loc.get("palette.cmd.copy_preview_sub").to_string()),
+                shortcut: Some("Ctrl+C"),
+                keywords: "copy clipboard dib compressed output コピー クリップボード 圧縮後".into(),
+                enabled: self.preview.after_rgba.is_some(),
+            },
+            PaletteItem {
                 action: PaletteAction::TrySampleImage,
                 title: loc.get("palette.cmd.try_sample").to_string(),
                 subtitle: Some(loc.get("palette.cmd.try_sample_sub").to_string()),
                 shortcut: None,
                 keywords: "sample demo try test preview ssimulacra2 サンプル 試す デモ".into(),
+                enabled: true,
+            },
+            PaletteItem {
+                action: PaletteAction::PresetBlogWeb,
+                title: loc.get("palette.cmd.preset_blog_web").to_string(),
+                subtitle: Some(loc.get("palette.cmd.preset_blog_web_sub").to_string()),
+                shortcut: None,
+                keywords: "preset blog web webp 1600 250kb target プリセット ブログ 目標容量".into(),
+                enabled: true,
+            },
+            PaletteItem {
+                action: PaletteAction::PresetSnsShare,
+                title: loc.get("palette.cmd.preset_sns_share").to_string(),
+                subtitle: Some(loc.get("palette.cmd.preset_sns_share_sub").to_string()),
+                shortcut: None,
+                keywords: "preset sns x twitter social webp jpeg 2048 500kb プリセット シェア 目標容量".into(),
+                enabled: true,
+            },
+            PaletteItem {
+                action: PaletteAction::PresetMailAttach,
+                title: loc.get("palette.cmd.preset_mail_attach").to_string(),
+                subtitle: Some(loc.get("palette.cmd.preset_mail_attach_sub").to_string()),
+                shortcut: None,
+                keywords: "preset mail email attach jpeg 1600 200kb プリセット メール 添付 目標容量".into(),
+                enabled: true,
+            },
+            PaletteItem {
+                action: PaletteAction::PresetSmartAuto,
+                title: loc.get("palette.cmd.preset_smart_auto").to_string(),
+                subtitle: Some(loc.get("palette.cmd.preset_smart_auto_sub").to_string()),
+                shortcut: None,
+                keywords: "preset smart auto ssimulacra2 perceptual プリセット おまかせ 自動".into(),
                 enabled: true,
             },
             PaletteItem {
@@ -741,6 +868,14 @@ impl OripixView {
                 shortcut: Some("F5"),
                 keywords: "compress start run batch optimize 圧縮 実行 一括".into(),
                 enabled: can_compress,
+            },
+            PaletteItem {
+                action: PaletteAction::RecompressSelected,
+                title: loc.get("palette.cmd.recompress_selected").to_string(),
+                subtitle: Some(loc.get("palette.cmd.recompress_selected_sub").to_string()),
+                shortcut: None,
+                keywords: "recompress single selected gallery one 再圧縮 この1枚 個別".into(),
+                enabled: !self.is_running && self.selected_item_id.is_some(),
             },
             PaletteItem {
                 action: PaletteAction::TogglePreview,
@@ -837,8 +972,35 @@ impl OripixView {
         match action {
             PaletteAction::OpenFiles => self.open_add_files_dialog(cx),
             PaletteAction::AddFolder => self.open_add_folder_dialog(cx),
+            PaletteAction::PasteClipboard => self.paste_from_clipboard(cx),
+            PaletteAction::CopyPreview => self.copy_compressed_image(cx),
             PaletteAction::TrySampleImage => self.load_sample_demo_image(cx),
+            PaletteAction::PresetSmartAuto => {
+                self.select_preset(PresetKind::SmartAuto, cx);
+                let name = self.loc().get("preset.smart_auto.name").to_string();
+                self.show_toast(name, false, cx);
+            }
+            PaletteAction::PresetBlogWeb => {
+                self.select_preset(PresetKind::BlogWeb, cx);
+                let name = self.loc().get("preset.blog_web.name").to_string();
+                self.show_toast(name, false, cx);
+            }
+            PaletteAction::PresetSnsShare => {
+                self.select_preset(PresetKind::SnsShare, cx);
+                let name = self.loc().get("preset.sns_share.name").to_string();
+                self.show_toast(name, false, cx);
+            }
+            PaletteAction::PresetMailAttach => {
+                self.select_preset(PresetKind::MailAttach, cx);
+                let name = self.loc().get("preset.mail_attach.name").to_string();
+                self.show_toast(name, false, cx);
+            }
             PaletteAction::StartCompression => self.request_start_compression(false, None, cx),
+            PaletteAction::RecompressSelected => {
+                if let Some(id) = self.selected_item_id {
+                    self.request_start_compression(false, Some(id), cx);
+                }
+            }
             PaletteAction::TogglePreview => {
                 self.settings.is_preview_open = !self.settings.is_preview_open;
                 save_settings(&self.settings);
@@ -984,9 +1146,22 @@ impl OripixView {
 
     pub fn select_preset(&mut self, kind: PresetKind, cx: &mut Context<Self>) {
         self.settings.apply_preset(kind);
+        let kb_str = self.settings.target_size_kb.to_string();
+        self.target_kb_input
+            .update(cx, |inp, cx| inp.set_text_silent(kb_str, cx));
         save_settings(&self.settings);
         self.schedule_preview(cx);
         cx.notify();
+    }
+
+    pub fn set_target_size_kb_quick(&mut self, kb: u32, cx: &mut Context<Self>) {
+        let clamped = kb.clamp(10, 20_000);
+        self.settings.target_size_enabled = true;
+        self.settings.target_size_kb = clamped;
+        let kb_str = clamped.to_string();
+        self.target_kb_input
+            .update(cx, |inp, cx| inp.set_text_silent(kb_str, cx));
+        self.mark_custom_and_refresh(cx);
     }
 
     pub fn mark_custom_and_refresh(&mut self, cx: &mut Context<Self>) {
@@ -1020,6 +1195,17 @@ impl OripixView {
             SliderId::TargetSsim2 => {
                 if (self.settings.target_ssim2 - val).abs() >= 0.5 {
                     self.settings.target_ssim2 = val;
+                    changed = true;
+                }
+            }
+            SliderId::TargetSizeKb => {
+                let v = (val.round() as u32).clamp(10, 20_000);
+                if self.settings.target_size_kb != v || !self.settings.target_size_enabled {
+                    self.settings.target_size_kb = v;
+                    self.settings.target_size_enabled = true;
+                    let kb_str = v.to_string();
+                    self.target_kb_input
+                        .update(cx, |inp, cx| inp.set_text_silent(kb_str, cx));
                     changed = true;
                 }
             }
@@ -1076,6 +1262,7 @@ impl OripixView {
     fn slider_key(slider: SliderId) -> &'static str {
         match slider {
             SliderId::TargetSsim2 => "slider-ssim2",
+            SliderId::TargetSizeKb => "slider-target-kb",
             SliderId::MaxColors => "slider-colors",
             SliderId::Dithering => "slider-dither",
             SliderId::OptimizationLevel => "slider-oxipng",
@@ -1262,6 +1449,8 @@ impl OripixView {
                 output_format: None,
                 width: 0,
                 height: 0,
+                output_width: None,
+                output_height: None,
                 original_color: ColorTypeCode::Unknown,
                 output_color: ColorTypeCode::Unknown,
                 palette_colors: 0,
@@ -1331,6 +1520,7 @@ impl OripixView {
         if self.is_modal_blocking() {
             return;
         }
+        let loc = self.loc();
         match win32::read_clipboard_image_or_files() {
             win32::ClipboardPaste::Files(paths) => {
                 self.add_paths(paths, cx);
@@ -1343,21 +1533,33 @@ impl OripixView {
                     .map_or(0, |d| d.as_millis());
                 let file = dir.join(format!("clipboard_{ts}.png"));
                 if fs::write(&file, &bytes).is_ok() {
+                    if !self.settings.is_preview_open {
+                        self.settings.is_preview_open = true;
+                        save_settings(&self.settings);
+                    }
+                    let key = engine::normalize_key(&file);
                     self.add_paths(vec![file], cx);
+                    if let Some(new_id) = self.items.iter().find(|i| i.key == key).map(|i| i.id) {
+                        self.select_item(new_id, cx);
+                    }
+                    self.show_toast(loc.get("status.clipboard_pasted_preview"), false, cx);
                 } else {
-                    self.status_message = self.loc().get("status.clipboard_empty").to_string();
-                    cx.notify();
+                    self.show_toast(loc.get("status.clipboard_empty"), true, cx);
                 }
             }
+            win32::ClipboardPaste::OpenFailed => {
+                self.show_toast(loc.get("status.clipboard_open_failed"), true, cx);
+            }
             win32::ClipboardPaste::Empty => {
-                self.status_message = self.loc().get("status.clipboard_empty").to_string();
-                cx.notify();
+                self.show_toast(loc.get("status.clipboard_empty"), true, cx);
             }
         }
     }
 
     pub fn copy_compressed_image(&mut self, cx: &mut Context<Self>) {
+        let loc = self.loc();
         let Some(rgba) = self.preview.after_rgba.as_ref() else {
+            self.show_toast(loc.get("status.copy_no_preview"), true, cx);
             return;
         };
         let staged = self.preview.after_bytes.as_ref().and_then(|bytes| {
@@ -1380,26 +1582,25 @@ impl OripixView {
             fs::write(&path, bytes).ok().map(|()| path)
         });
 
-        let ok = win32::copy_image_to_clipboard(
-            &rgba.rgba,
-            rgba.width,
-            rgba.height,
-            staged.as_deref(),
-        );
-        let loc = self.loc();
-        if ok {
-            self.status_message = if let Some(b) = self.preview.after_bytes.as_ref() {
-                loc.fmt1(
-                    "status.copied_clipboard_with_size",
-                    &engine::format_bytes(b.len() as u64),
-                )
-            } else {
-                loc.get("status.copied_clipboard").to_string()
-            };
-        } else {
-            self.status_message = loc.get("status.copy_failed").to_string();
+        match win32::copy_image_to_clipboard(&rgba.rgba, rgba.width, rgba.height, staged.as_deref()) {
+            Ok(()) => {
+                let msg = if let Some(b) = self.preview.after_bytes.as_ref() {
+                    loc.fmt1(
+                        "status.copied_clipboard_with_size",
+                        &engine::format_bytes(b.len() as u64),
+                    )
+                } else {
+                    loc.get("status.copied_clipboard").to_string()
+                };
+                self.show_toast(msg, false, cx);
+            }
+            Err(win32::ClipboardCopyError::OpenFailed) => {
+                self.show_toast(loc.get("status.clipboard_open_failed"), true, cx);
+            }
+            Err(_) => {
+                self.show_toast(loc.get("status.copy_failed"), true, cx);
+            }
         }
-        cx.notify();
     }
 
     pub fn select_item(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -1530,7 +1731,12 @@ impl OripixView {
         let seq = self.preview_seq;
         let path = item.full_path.clone();
         let config = CompressionConfig::from_settings(&self.settings, true);
+        let target_kb_opt = self
+            .settings
+            .target_size_enabled
+            .then_some(self.settings.target_size_kb);
         let want_webp_hint = self.settings.output_format_index == 0
+            && !self.settings.target_size_enabled
             && matches!(
                 engine::guess_format_from_extension(&path),
                 ImageFormat::Png | ImageFormat::Jpeg
@@ -1617,6 +1823,11 @@ impl OripixView {
                     }
                 }
 
+                let out_img_size = if out.width > 0 && out.height > 0 {
+                    (out.width, out.height)
+                } else {
+                    img_size
+                };
                 let elapsed_ms = start.elapsed().as_millis() as u64;
                 let _ = tx.send_blocking(PreviewResult {
                     seq,
@@ -1628,6 +1839,8 @@ impl OripixView {
                     after_bytes,
                     after_format: out.detected_format,
                     img_size,
+                    out_img_size,
+                    target_size_kb: target_kb_opt,
                     original_size,
                     out,
                     elapsed_ms,
@@ -1653,6 +1866,8 @@ impl OripixView {
                         view.preview.after_bytes = res.after_bytes;
                         view.preview.after_format = res.after_format;
                         view.preview.img_size = res.img_size;
+                        view.preview.out_img_size = res.out_img_size;
+                        view.preview.target_size_kb = res.target_size_kb;
                         view.preview.original_size = res.original_size;
                         view.preview.status = Some(res.out.status);
                         view.preview.output_color = res.out.output_color_type;
@@ -2063,8 +2278,15 @@ impl OripixView {
                         if let Some(item) = view.items.iter_mut().find(|i| i.id == id) {
                             item.original_size = original_size;
                             if out.width > 0 && out.height > 0 {
-                                item.width = out.width;
-                                item.height = out.height;
+                                if (out.decision_flags & DECISION_RESIZED) != 0 {
+                                    item.output_width = Some(out.width);
+                                    item.output_height = Some(out.height);
+                                } else {
+                                    item.width = out.width;
+                                    item.height = out.height;
+                                    item.output_width = None;
+                                    item.output_height = None;
+                                }
                             }
                             item.original_color = out.original_color_type;
                             item.output_color = out.output_color_type;
@@ -2142,14 +2364,27 @@ impl OripixView {
                                 &total.to_string(),
                             );
                             if processed > 0 || error_count > 0 {
-                                view.batch_summary = Some(BatchSummary {
-                                    processed_count: processed,
-                                    orig_sum,
-                                    out_sum,
-                                    elapsed,
-                                    error_count,
-                                    open_target,
-                                });
+                                if single_item.is_some() && processed == 1 && error_count == 0 {
+                                    let msg = loc.fmt3(
+                                        "status.recompressed_single",
+                                        &engine::format_bytes(orig_sum),
+                                        &engine::format_bytes(out_sum),
+                                        &engine::format_savings_percent(orig_sum, out_sum),
+                                    );
+                                    view.show_toast(msg, false, cx);
+                                } else {
+                                    view.batch_summary = Some(BatchSummary {
+                                        processed_count: processed,
+                                        orig_sum,
+                                        out_sum,
+                                        elapsed,
+                                        error_count,
+                                        open_target,
+                                    });
+                                }
+                            }
+                            if view.settings.is_preview_open && view.selected_item_id.is_some() {
+                                view.schedule_preview(cx);
                             }
                         }
                         cx.notify();
@@ -2480,6 +2715,11 @@ impl OripixView {
                 .read(cx)
                 .focus_handle(cx)
                 .is_focused(window)
+            && !self
+                .target_kb_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
         {
             self.hold_original = !self.hold_original;
             cx.notify();
@@ -2590,6 +2830,30 @@ impl OripixView {
             _ => "queue.filter.all_count",
         };
         loc.fmt1(key, &count.to_string())
+    }
+
+    pub fn sort_label(&self, idx: usize) -> String {
+        let loc = self.loc();
+        match idx {
+            1 => loc.get("queue.sort.savings_desc"),
+            2 => loc.get("queue.sort.savings_asc"),
+            3 => loc.get("queue.sort.size_desc"),
+            _ => loc.get("queue.sort.added"),
+        }
+        .to_string()
+    }
+
+    pub fn max_long_edge_options() -> [u32; 6] {
+        [0, 1200, 1600, 2048, 2560, 3840]
+    }
+
+    pub fn max_long_edge_label(&self, edge_px: u32) -> String {
+        let loc = self.loc();
+        if edge_px == 0 {
+            loc.get("option.long_edge.none").to_string()
+        } else {
+            loc.fmt1("option.long_edge.px", &edge_px.to_string())
+        }
     }
 
     pub fn output_format_label(&self, idx: usize) -> String {
@@ -2910,15 +3174,18 @@ impl OripixView {
         let t = self.theme;
         let loc = self.loc();
         let has_completed = self.items.iter().any(|i| i.is_completed());
-        let filtered_ids: Vec<u64> = self
+        let mut filtered_items: Vec<&QueueItem> = self
             .items
             .iter()
             .filter(|i| i.matches_filter(self.selected_filter_index))
-            .map(|i| i.id)
             .collect();
-        let queue_rows: Vec<_> = filtered_ids
+        engine::sort_queue_refs(
+            &mut filtered_items,
+            QueueSortMode::from_index(self.settings.queue_sort_index),
+            |i| (i.id, i.original_size, i.output_size),
+        );
+        let queue_rows: Vec<_> = filtered_items
             .into_iter()
-            .filter_map(|id| self.items.iter().find(|i| i.id == id))
             .map(|item| self.render_queue_row(item, cx))
             .collect();
 
@@ -2937,15 +3204,17 @@ impl OripixView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(6.0))
+                    .flex_wrap()
+                    .gap(px(5.0))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
+                            .flex_wrap()
+                            .gap(px(5.0))
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(11.5))
                                     .text_color(t.text_secondary)
                                     .child(loc.get("queue.filter_label").to_string()),
                             )
@@ -2953,7 +3222,20 @@ impl OripixView {
                                 "dd-filter",
                                 DropdownKind::Filter,
                                 self.filter_label(self.selected_filter_index),
-                                Some(148.0),
+                                Some(112.0),
+                                cx,
+                            ))
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(t.text_secondary)
+                                    .child(loc.get("queue.sort_label").to_string()),
+                            )
+                            .child(self.render_dropdown_trigger(
+                                "dd-sort",
+                                DropdownKind::Sort,
+                                self.sort_label(self.settings.queue_sort_index),
+                                Some(116.0),
                                 cx,
                             )),
                     )
@@ -3168,6 +3450,11 @@ impl OripixView {
                                         t,
                                     ))
                                     .child(shortcut_hint(
+                                        "Ctrl+V",
+                                        loc.get("onboarding.shortcut_paste"),
+                                        t,
+                                    ))
+                                    .child(shortcut_hint(
                                         "Ctrl+K",
                                         loc.get("onboarding.shortcut_palette"),
                                         t,
@@ -3228,7 +3515,15 @@ impl OripixView {
         let item_id = item.id;
 
         let dims_text = if item.width > 0 && item.height > 0 {
-            format!("{}×{}", item.width, item.height)
+            if let (Some(ow), Some(oh)) = (item.output_width, item.output_height)
+                && (ow != item.width || oh != item.height)
+            {
+                format!("{}×{} → {}×{}", item.width, item.height, ow, oh)
+            } else {
+                format!("{}×{}", item.width, item.height)
+            }
+        } else if let (Some(ow), Some(oh)) = (item.output_width, item.output_height) {
+            format!("{}×{}", ow, oh)
         } else {
             String::new()
         };
@@ -3706,6 +4001,38 @@ impl OripixView {
 
         let hold_tip: SharedString = loc.get("preview.hold_original_tooltip").to_string().into();
         let copy_tip: SharedString = loc.get("preview.copy_tooltip").to_string().into();
+        let recomp_tip: SharedString = loc.get("preview.recompress_one_tooltip").to_string().into();
+        let can_recomp_selected = self.selected_item_id.is_some() && !self.is_running;
+        let selected_id_for_recomp = self.selected_item_id;
+        let preview_savings_badge = p.output_size.map(|out_sz| {
+            let text = engine::format_savings_percent(p.original_size, out_sz);
+            let saved = out_sz < p.original_size;
+            (text, saved)
+        });
+        let target_unreachable_msg =
+            if (p.decision_flags & DECISION_TARGET_SIZE_UNREACHABLE) != 0
+                && let (Some(kb), Some(out_sz)) = (p.target_size_kb, p.output_size)
+            {
+                Some(loc.fmt2(
+                    "preview.target_unreachable_banner",
+                    &kb.to_string(),
+                    &engine::format_bytes(out_sz),
+                ))
+            } else {
+                None
+            };
+        let resized_dims_text = if p.out_img_size.0 > 0
+            && p.out_img_size.1 > 0
+            && p.img_size.0 > 0
+            && p.out_img_size != p.img_size
+        {
+            Some(format!(
+                "{}×{} → {}×{}",
+                p.img_size.0, p.img_size.1, p.out_img_size.0, p.out_img_size.1
+            ))
+        } else {
+            None
+        };
 
         div()
             .flex_1()
@@ -3764,6 +4091,20 @@ impl OripixView {
                         t,
                         cx.listener(|this, _, _, cx| this.copy_compressed_image(cx)),
                     ))
+                    .when(can_recomp_selected, |el| {
+                        el.child(compact_preview_btn(
+                            "btn-recompress-selected",
+                            loc.get("preview.recompress_one"),
+                            Some(recomp_tip),
+                            true,
+                            t,
+                            cx.listener(move |this, _, _, cx| {
+                                if let Some(id) = selected_id_for_recomp {
+                                    this.request_start_compression(false, Some(id), cx);
+                                }
+                            }),
+                        ))
+                    })
                     .child(
                         div()
                             .flex()
@@ -3839,6 +4180,23 @@ impl OripixView {
                 Self::on_compare_wheel,
                 cx,
             ))
+            // Target Size Unreachable Warning Banner
+            .when_some(target_unreachable_msg, |el, msg| {
+                el.child(
+                    div()
+                        .w_full()
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .bg(t.warning_bg)
+                        .border_t_1()
+                        .border_color(t.warning_border)
+                        .text_size(px(11.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.warning)
+                        .truncate()
+                        .child(msg),
+                )
+            })
             // WebP Suggestion Chip
             .when_some(p.suggestion_webp_saving.as_ref(), |el, (extra_bytes, pct)| {
                 let msg = loc.fmt2("preview.suggest_webp", &engine::format_bytes(*extra_bytes), pct);
@@ -3925,6 +4283,26 @@ impl OripixView {
                                     .truncate()
                                     .child(status_text),
                             )
+                            .when_some(preview_savings_badge, |el, (badge, saved)| {
+                                el.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px(px(7.0))
+                                        .py(px(2.0))
+                                        .rounded(px(9.0))
+                                        .bg(if saved { t.success_bg } else { t.warning_bg })
+                                        .border_1()
+                                        .border_color(if saved {
+                                            t.success_border
+                                        } else {
+                                            t.warning_border
+                                        })
+                                        .text_size(px(10.5))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(if saved { t.success } else { t.warning })
+                                        .child(badge),
+                                )
+                            })
                             .when(!quality_badge.is_empty(), |el| {
                                 el.child(
                                     div()
@@ -3957,6 +4335,15 @@ impl OripixView {
                                                 .text_size(px(10.5))
                                                 .text_color(t.text_muted)
                                                 .child(detail_text),
+                                        )
+                                    })
+                                    .when_some(resized_dims_text, |el, dims| {
+                                        el.child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(t.text_secondary)
+                                                .child(dims),
                                         )
                                     })
                                     .when(!decision_text.is_empty(), |el| {

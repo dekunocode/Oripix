@@ -10,7 +10,8 @@ use gpui::RenderImage;
 use oripix_core::types::{
     ABI_VERSION, AllFormatOptions, ColorTypeCode, CompressRequest, CompressResult,
     DECISION_FAST_PREVIEW_ESTIMATE, DECISION_FORMAT_AUTO_SELECTED, DECISION_METRIC_COMPUTED,
-    DECISION_PNG_FALLBACK_LOSSLESS_QUALITY, DECISION_PNG_LOW_COLORS_LOSSLESS, DECISION_SMART_USED,
+    DECISION_PNG_FALLBACK_LOSSLESS_QUALITY, DECISION_PNG_LOW_COLORS_LOSSLESS, DECISION_RESIZED,
+    DECISION_SMART_USED, DECISION_TARGET_SIZE_UNREACHABLE, DECISION_TARGET_SIZE_USED,
     DECISION_TEXT_GUARD_APPLIED, DECISION_WEBP_CHOSE_LOSSLESS, DecodedImageResult, ImageFormat,
     JpegOptions, MetadataPolicy, PngOptions, SMART_MODE_ACCURATE, SMART_MODE_FAST_PREVIEW,
     SMART_MODE_OFF, SmartOptions, StatusCode, TiffOptions, WebPOptions,
@@ -31,6 +32,8 @@ pub struct CompressionConfig {
     pub for_preview: bool,
     pub target_ssim2: f32,
     pub text_guard: u8,
+    pub target_size_bytes: u32,
+    pub max_long_edge: u32,
     pub lossy_enabled: bool,
     pub optimization_level: u8,
     pub zopfli_enabled: bool,
@@ -66,10 +69,16 @@ impl CompressionConfig {
             format_auto_select,
             metadata_policy,
             fallback_if_larger: s.keep_original_if_larger,
-            smart_enabled: s.smart_enabled || format_auto_select,
+            smart_enabled: s.smart_enabled || format_auto_select || s.target_size_enabled,
             for_preview,
             target_ssim2: s.target_ssim2.clamp(50.0, 98.0) as f32,
             text_guard: s.text_guard_index.min(2) as u8,
+            target_size_bytes: if s.target_size_enabled {
+                s.target_size_kb.clamp(10, 20_000).saturating_mul(1024)
+            } else {
+                0
+            },
+            max_long_edge: s.max_long_edge.min(16_384),
             lossy_enabled: s.lossy_enabled,
             optimization_level: s.optimization_level.clamp(0, 6) as u8,
             zopfli_enabled: s.zopfli_enabled,
@@ -185,12 +194,16 @@ impl CompressionConfig {
             },
             smart: SmartOptions {
                 mode: smart_mode,
-                compute_metric: u8::from(self.for_preview || self.smart_enabled),
+                compute_metric: u8::from(
+                    self.for_preview || self.smart_enabled || self.target_size_bytes > 0,
+                ),
                 text_guard: self.text_guard,
                 format_auto_select: u8::from(self.format_auto_select),
                 target_ssim2: self.target_ssim2,
                 min_quality: 0.0,
                 max_quality: 0.0,
+                target_size_bytes: self.target_size_bytes,
+                max_long_edge: self.max_long_edge,
             },
             cancel_flag: cancel_ptr,
             progress_cb,
@@ -504,12 +517,39 @@ pub fn make_thumbnail(rgba: &[u8], width: u32, height: u32, size_px: u32) -> Opt
 }
 
 /// Generates the perceptual difference heatmap `RenderImage` (BGRA8) + diff metrics.
+/// When `after` has been resized, `before` is resampled to `after`'s dimensions for accurate alignment.
 pub fn generate_diff_heatmap(
     before: &DecodedRgba,
     after: &DecodedRgba,
 ) -> (Option<Arc<RenderImage>>, DiffMetrics) {
-    let w = before.width.min(after.width);
-    let h = before.height.min(after.height);
+    if before.width == 0 || before.height == 0 || after.width == 0 || after.height == 0 {
+        return (None, DiffMetrics::default());
+    }
+
+    let resized_before;
+    let before_ref: &DecodedRgba = if before.width != after.width || before.height != after.height {
+        let Some(src) = image::RgbaImage::from_raw(before.width, before.height, before.rgba.clone())
+        else {
+            return (None, DiffMetrics::default());
+        };
+        let scaled = image::imageops::resize(
+            &src,
+            after.width,
+            after.height,
+            image::imageops::FilterType::Triangle,
+        );
+        resized_before = DecodedRgba {
+            width: after.width,
+            height: after.height,
+            rgba: scaled.into_raw(),
+        };
+        &resized_before
+    } else {
+        before
+    };
+
+    let w = before_ref.width.min(after.width);
+    let h = before_ref.height.min(after.height);
     if w == 0 || h == 0 {
         return (None, DiffMetrics::default());
     }
@@ -520,15 +560,15 @@ pub fn generate_diff_heatmap(
     let mut max_delta = 0u8;
 
     for y in 0..h as usize {
-        let b_row = y * (before.width as usize) * 4;
+        let b_row = y * (before_ref.width as usize) * 4;
         let a_row = y * (after.width as usize) * 4;
         for x in 0..w as usize {
             let bi = b_row + x * 4;
             let ai = a_row + x * 4;
-            let dr = before.rgba[bi].abs_diff(after.rgba[ai]);
-            let dg = before.rgba[bi + 1].abs_diff(after.rgba[ai + 1]);
-            let db = before.rgba[bi + 2].abs_diff(after.rgba[ai + 2]);
-            let da = before.rgba[bi + 3].abs_diff(after.rgba[ai + 3]);
+            let dr = before_ref.rgba[bi].abs_diff(after.rgba[ai]);
+            let dg = before_ref.rgba[bi + 1].abs_diff(after.rgba[ai + 1]);
+            let db = before_ref.rgba[bi + 2].abs_diff(after.rgba[ai + 2]);
+            let da = before_ref.rgba[bi + 3].abs_diff(after.rgba[ai + 3]);
 
             let pixel_max = dr.max(dg).max(db).max(da);
             if pixel_max > 0 {
@@ -893,14 +933,23 @@ pub fn format_decision_summary(
         _ => loc.get("decision.optimized").to_string(),
     };
 
-    let prefix_key = if (flags & DECISION_FORMAT_AUTO_SELECTED) != 0 {
+    let prefix_key = if (flags & DECISION_TARGET_SIZE_UNREACHABLE) != 0 {
+        "decision.prefix_target_unreachable"
+    } else if (flags & DECISION_TARGET_SIZE_USED) != 0 {
+        "decision.prefix_target_met"
+    } else if (flags & DECISION_FORMAT_AUTO_SELECTED) != 0 {
         "decision.prefix_best"
     } else if (flags & DECISION_FAST_PREVIEW_ESTIMATE) != 0 {
         "decision.prefix_est"
     } else {
         "decision.prefix_auto"
     };
-    loc.fmt2("decision.with_prefix", loc.get(prefix_key), &body)
+    let summary = loc.fmt2("decision.with_prefix", loc.get(prefix_key), &body);
+    if (flags & DECISION_RESIZED) != 0 {
+        format!("{summary} · {}", loc.get("decision.resized_tag"))
+    } else {
+        summary
+    }
 }
 
 pub fn format_queue_decision_tag(
@@ -964,7 +1013,7 @@ pub fn format_queue_decision_tag(
         _ => String::new(),
     };
 
-    if let Some(ssim2) = achieved_ssim2 {
+    let tag = if let Some(ssim2) = achieved_ssim2 {
         let q_text = if ssim2 >= 99.9 {
             loc.get("decision.queue_score_100").to_string()
         } else {
@@ -977,6 +1026,96 @@ pub fn format_queue_decision_tag(
         }
     } else {
         core
+    };
+
+    if (flags & DECISION_TARGET_SIZE_UNREACHABLE) != 0 {
+        let warn = loc.get("decision.queue_target_unreachable");
+        if tag.is_empty() {
+            warn.to_string()
+        } else {
+            format!("{warn} · {tag}")
+        }
+    } else {
+        tag
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueSortMode {
+    AddedOrder = 0,
+    SavingsDesc = 1,
+    SavingsAsc = 2,
+    SizeDesc = 3,
+}
+
+impl QueueSortMode {
+    pub fn from_index(idx: usize) -> Self {
+        match idx {
+            1 => Self::SavingsDesc,
+            2 => Self::SavingsAsc,
+            3 => Self::SizeDesc,
+            _ => Self::AddedOrder,
+        }
+    }
+}
+
+/// Computes compression savings ratio in `(-inf, 1.0]`. Positive means smaller output.
+pub fn savings_ratio(original: u64, output: u64) -> f64 {
+    if original == 0 {
+        return 0.0;
+    }
+    (original as f64 - output as f64) / (original as f64)
+}
+
+/// Pure deterministic sorting of queue items by `QueueSortMode` with stable ID tie-breaking.
+pub fn sort_queue_refs<T, F>(items: &mut [&T], mode: QueueSortMode, key_fn: F)
+where
+    F: Fn(&T) -> (u64, u64, Option<u64>), // (id, original_size, output_size)
+{
+    match mode {
+        QueueSortMode::AddedOrder => {
+            items.sort_by_key(|item| key_fn(item).0);
+        }
+        QueueSortMode::SavingsDesc => {
+            items.sort_by(|a, b| {
+                let (id_a, orig_a, out_a) = key_fn(a);
+                let (id_b, orig_b, out_b) = key_fn(b);
+                match (out_a, out_b) {
+                    (Some(oa), Some(ob)) => savings_ratio(orig_b, ob)
+                        .total_cmp(&savings_ratio(orig_a, oa))
+                        .then_with(|| id_a.cmp(&id_b)),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => id_a.cmp(&id_b),
+                }
+            });
+        }
+        QueueSortMode::SavingsAsc => {
+            items.sort_by(|a, b| {
+                let (id_a, orig_a, out_a) = key_fn(a);
+                let (id_b, orig_b, out_b) = key_fn(b);
+                match (out_a, out_b) {
+                    (Some(oa), Some(ob)) => savings_ratio(orig_a, oa)
+                        .total_cmp(&savings_ratio(orig_b, ob))
+                        .then_with(|| id_a.cmp(&id_b)),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => id_a.cmp(&id_b),
+                }
+            });
+        }
+        QueueSortMode::SizeDesc => {
+            items.sort_by(|a, b| {
+                let (id_a, orig_a, out_a) = key_fn(a);
+                let (id_b, orig_b, out_b) = key_fn(b);
+                let eff_a = out_a.unwrap_or(orig_a);
+                let eff_b = out_b.unwrap_or(orig_b);
+                eff_b
+                    .cmp(&eff_a)
+                    .then_with(|| orig_b.cmp(&orig_a))
+                    .then_with(|| id_a.cmp(&id_b))
+            });
+        }
     }
 }
 
@@ -1138,5 +1277,33 @@ mod tests {
         assert_eq!(fs::read(&src).unwrap(), b"replaced-bytes");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn queue_sort_modes_order_deterministically() {
+        struct Stub {
+            id: u64,
+            orig: u64,
+            out: Option<u64>,
+        }
+        let items = [
+            Stub { id: 1, orig: 1000, out: Some(500) },  // -50%, eff 500
+            Stub { id: 2, orig: 2000, out: Some(400) },  // -80%, eff 400
+            Stub { id: 3, orig: 1500, out: Some(1200) }, // -20%, eff 1200
+            Stub { id: 4, orig: 3000, out: None },       // pending, eff 3000
+        ];
+
+        let mut refs: Vec<&Stub> = items.iter().collect();
+        sort_queue_refs(&mut refs, QueueSortMode::AddedOrder, |s| (s.id, s.orig, s.out));
+        assert_eq!(refs.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
+
+        sort_queue_refs(&mut refs, QueueSortMode::SavingsDesc, |s| (s.id, s.orig, s.out));
+        assert_eq!(refs.iter().map(|s| s.id).collect::<Vec<_>>(), vec![2, 1, 3, 4]);
+
+        sort_queue_refs(&mut refs, QueueSortMode::SavingsAsc, |s| (s.id, s.orig, s.out));
+        assert_eq!(refs.iter().map(|s| s.id).collect::<Vec<_>>(), vec![3, 1, 2, 4]);
+
+        sort_queue_refs(&mut refs, QueueSortMode::SizeDesc, |s| (s.id, s.orig, s.out));
+        assert_eq!(refs.iter().map(|s| s.id).collect::<Vec<_>>(), vec![4, 3, 1, 2]);
     }
 }

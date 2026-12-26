@@ -103,17 +103,16 @@ impl OripixView {
             .to_string();
 
         let smart_on = self.settings.smart_enabled;
+        let target_on = self.settings.target_size_enabled;
         let ssim = self.settings.target_ssim2;
         let tier_near = ssim >= 87.0;
         let tier_rec = (79.0..87.0).contains(&ssim);
         let tier_compact = ssim < 79.0;
         let target_short = loc.fmt1("panel.target_short", &format!("{ssim:.0}"));
 
-        let hero_def = PresetKind::SmartAuto.definition();
-        let hero_selected = cur_preset == PresetKind::SmartAuto;
-
-        let secondary_pairs: [(PresetKind, PresetKind); 3] = [
-            (PresetKind::SnsShare, PresetKind::BlogWeb),
+        let preset_pairs: [(PresetKind, PresetKind); 4] = [
+            (PresetKind::SmartAuto, PresetKind::BlogWeb),
+            (PresetKind::SnsShare, PresetKind::MailAttach),
             (PresetKind::UiScreenshot, PresetKind::PhotoArchive),
             (PresetKind::PrintScan, PresetKind::MinSize),
         ];
@@ -123,7 +122,7 @@ impl OripixView {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            // Scenario Modes Card
+            // Scenario Modes Card (2x4 balanced grid including BlogWeb / SnsShare / MailAttach)
             .child(
                 section_card(t)
                     .child(
@@ -153,48 +152,11 @@ impl OripixView {
                                 )
                             }),
                     )
-                    // Hero SmartAuto full-width card
-                    .child(
-                        div()
-                            .id("preset-hero-smart-auto")
-                            .w_full()
-                            .px(px(8.0))
-                            .py(px(5.0))
-                            .rounded(px(7.0))
-                            .bg(if hero_selected { t.accent_soft } else { t.bar_bg })
-                            .border_1()
-                            .border_color(if hero_selected { t.accent } else { t.border })
-                            .cursor(CursorStyle::PointingHand)
-                            .hover(move |s| s.border_color(t.accent))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.select_preset(PresetKind::SmartAuto, cx);
-                            }))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(t.text_primary)
-                                    .truncate()
-                                    .child(loc.get(&format!("{}.name", hero_def.loc_prefix)).to_string()),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(px(10.5))
-                                    .text_color(t.text_muted)
-                                    .child(loc.get(&format!("{}.badge", hero_def.loc_prefix)).to_string()),
-                            ),
-                    )
-                    // 2x3 Grid of specialized presets
-                    .children(secondary_pairs.into_iter().map(|(left_k, right_k)| {
+                    .children(preset_pairs.into_iter().map(|(left_k, right_k)| {
                         div()
                             .w_full()
                             .flex()
-                            .gap(px(5.0))
+                            .gap(px(4.0))
                             .child(self.render_preset_tile(left_k, cx))
                             .child(self.render_preset_tile(right_k, cx))
                     }))
@@ -207,73 +169,77 @@ impl OripixView {
                             .child(preset_desc),
                     ),
             )
-            // Smart Quality Tier Card
-            .child(
-                section_card(t)
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(t.text_primary)
-                                    .child(loc.get("panel.smart_tier_title").to_string()),
-                            )
-                            .when(smart_on, |el| {
-                                el.child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(t.text_muted)
-                                        .child(target_short),
-                                )
-                            }),
-                    )
-                    .when(smart_on, |el| {
-                        el.child(
+            // Target File Size (KB) & Long-Edge Resize Card
+            .child(self.render_target_size_card(false, cx))
+            // Smart Quality Tier Card (shown when Target Size mode is OFF)
+            .when(!target_on, |el| {
+                el.child(
+                    section_card(t)
+                        .child(
                             div()
                                 .w_full()
-                                .p(px(3.0))
-                                .rounded(px(7.0))
-                                .bg(t.bar_bg)
                                 .flex()
-                                .gap(px(3.0))
-                                .child(seg_btn(
-                                    "tier-near",
-                                    loc.get("panel.tier_near_lossless"),
-                                    tier_near,
-                                    t,
-                                    cx.listener(|this, _, _, cx| this.select_smart_tier(0, cx)),
-                                ))
-                                .child(seg_btn(
-                                    "tier-rec",
-                                    loc.get("panel.tier_recommended"),
-                                    tier_rec,
-                                    t,
-                                    cx.listener(|this, _, _, cx| this.select_smart_tier(1, cx)),
-                                ))
-                                .child(seg_btn(
-                                    "tier-compact",
-                                    loc.get("panel.tier_compact"),
-                                    tier_compact,
-                                    t,
-                                    cx.listener(|this, _, _, cx| this.select_smart_tier(2, cx)),
-                                )),
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(t.text_primary)
+                                        .child(loc.get("panel.smart_tier_title").to_string()),
+                                )
+                                .when(smart_on, |el| {
+                                    el.child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(t.text_muted)
+                                            .child(target_short),
+                                    )
+                                }),
                         )
-                    })
-                    .when(!smart_on, |el| {
-                        el.child(
-                            div()
-                                .text_size(px(11.0))
-                                .line_height(px(15.5))
-                                .text_color(t.text_secondary)
-                                .child(loc.get("panel.lossless_notice").to_string()),
-                        )
-                    }),
-            )
+                        .when(smart_on, |el| {
+                            el.child(
+                                div()
+                                    .w_full()
+                                    .p(px(3.0))
+                                    .rounded(px(7.0))
+                                    .bg(t.bar_bg)
+                                    .flex()
+                                    .gap(px(3.0))
+                                    .child(seg_btn(
+                                        "tier-near",
+                                        loc.get("panel.tier_near_lossless"),
+                                        tier_near,
+                                        t,
+                                        cx.listener(|this, _, _, cx| this.select_smart_tier(0, cx)),
+                                    ))
+                                    .child(seg_btn(
+                                        "tier-rec",
+                                        loc.get("panel.tier_recommended"),
+                                        tier_rec,
+                                        t,
+                                        cx.listener(|this, _, _, cx| this.select_smart_tier(1, cx)),
+                                    ))
+                                    .child(seg_btn(
+                                        "tier-compact",
+                                        loc.get("panel.tier_compact"),
+                                        tier_compact,
+                                        t,
+                                        cx.listener(|this, _, _, cx| this.select_smart_tier(2, cx)),
+                                    )),
+                            )
+                        })
+                        .when(!smart_on, |el| {
+                            el.child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .line_height(px(15.5))
+                                    .text_color(t.text_secondary)
+                                    .child(loc.get("panel.lossless_notice").to_string()),
+                            )
+                        }),
+                )
+            })
             // Compact Output Format Card
             .child(
                 section_card(t).child(
@@ -316,7 +282,7 @@ impl OripixView {
             .flex_1()
             .min_w_0()
             .px(px(7.0))
-            .py(px(4.0))
+            .py(px(3.5))
             .rounded(px(6.0))
             .bg(if selected { t.accent_soft } else { t.bar_bg })
             .border_1()
@@ -470,6 +436,8 @@ impl OripixView {
                             .child(smart_hint),
                     ),
             )
+            // Target File Size (KB) & Long-Edge Resize Card
+            .child(self.render_target_size_card(true, cx))
             // Output Format Card
             .child(
                 section_card(t)
@@ -738,6 +706,135 @@ impl OripixView {
                         .line_height(px(15.0))
                         .text_color(t.text_muted)
                         .child(loc.get("format.tiff_hint").to_string()),
+                )
+            })
+    }
+
+    fn render_target_size_card(
+        &self,
+        always_show_resize: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = self.theme;
+        let loc = self.loc();
+        let enabled = self.settings.target_size_enabled;
+        let kb = self.settings.target_size_kb;
+        let edge_label = self.max_long_edge_label(self.settings.max_long_edge);
+        let quick_kbs: [u32; 4] = [200, 250, 500, 1000];
+
+        section_card(t)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.0))
+                    .child(
+                        div().flex_1().min_w_0().child(checkbox_row(
+                            "chk-target-size-enable",
+                            loc.get("panel.target_size_toggle"),
+                            enabled,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings.target_size_enabled =
+                                    !this.settings.target_size_enabled;
+                                this.mark_custom_and_refresh(cx);
+                            }),
+                        )),
+                    )
+                    .when(enabled, |el| {
+                        el.child(
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .child(div().w(px(64.0)).child(self.target_kb_input.clone()))
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_size(px(11.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(t.text_secondary)
+                                        .child("KB"),
+                                ),
+                        )
+                    }),
+            )
+            .when(enabled, |el| {
+                el.child(self.render_labeled_slider(
+                    "slider-target-kb",
+                    SliderId::TargetSizeKb,
+                    loc.get("panel.target_size_hint"),
+                    format!("{kb} KB"),
+                    (kb as f64).clamp(50.0, 2000.0),
+                    false,
+                    cx,
+                ))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .children(quick_kbs.into_iter().map(|qkb| {
+                            let active = kb == qkb;
+                            let chip_text = if qkb >= 1000 {
+                                "1 MB".to_string()
+                            } else {
+                                format!("{qkb} KB")
+                            };
+                            div()
+                                .id(("target-kb-chip", qkb as usize))
+                                .flex_1()
+                                .py(px(3.0))
+                                .rounded(px(5.0))
+                                .bg(if active { t.accent_soft } else { t.bar_bg })
+                                .border_1()
+                                .border_color(if active { t.accent } else { t.border })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(10.5))
+                                .font_weight(if active {
+                                    gpui::FontWeight::SEMIBOLD
+                                } else {
+                                    gpui::FontWeight::NORMAL
+                                })
+                                .text_color(t.text_primary)
+                                .cursor(CursorStyle::PointingHand)
+                                .hover(move |s| s.border_color(t.accent))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_target_size_kb_quick(qkb, cx);
+                                }))
+                                .child(chip_text)
+                        })),
+                )
+            })
+            .when(enabled || always_show_resize || self.settings.max_long_edge > 0, |el| {
+                el.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(11.0))
+                                .text_color(t.text_secondary)
+                                .child(loc.get("panel.max_long_edge").to_string()),
+                        )
+                        .child(
+                            div().flex_1().min_w_0().child(self.render_dropdown_trigger(
+                                "dd-max-long-edge",
+                                DropdownKind::MaxLongEdge,
+                                edge_label,
+                                None,
+                                cx,
+                            )),
+                        ),
                 )
             })
     }
