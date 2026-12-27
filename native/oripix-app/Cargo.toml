@@ -10,6 +10,9 @@ description = "Oripix — Fast local image compressor (PNG / JPEG / WebP / TIFF 
 name = "Oripix"
 path = "src/main.rs"
 
+[features]
+offline = []
+
 [dependencies]
 oripix-core = { path = "../oripix-core" }
 async-channel = "2.5"

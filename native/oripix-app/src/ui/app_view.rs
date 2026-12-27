@@ -37,6 +37,7 @@ use crate::ui::compare_view::{
 use crate::ui::slider::SliderId;
 use crate::ui::text_input::{TextInput, TextInputEvent};
 use crate::ui::theme::{Theme, ThemeMode};
+#[cfg(not(feature = "offline"))]
 use crate::updater::{self, CheckOutcome, UpdateInfo, UpdateProgress};
 use crate::win32::{self, HwndHandle};
 
@@ -162,6 +163,7 @@ pub struct BatchSummary {
     pub open_target: Option<PathBuf>,
 }
 
+#[cfg(not(feature = "offline"))]
 #[derive(Debug, Clone)]
 pub enum UpdateUiState {
     Idle,
@@ -230,6 +232,7 @@ pub enum PaletteAction {
     ToggleTheme,
     SwitchLanguage,
     ToggleSendTo,
+    #[cfg(not(feature = "offline"))]
     CheckUpdates,
     OpenSettings,
     ClearQueue,
@@ -374,6 +377,7 @@ pub struct OripixView {
     // Modals & overlays
     pub is_dialog_open: bool,
     pub settings_modal_open: bool,
+    #[cfg(not(feature = "offline"))]
     pub update_modal_open: bool,
     pub active_dropdown: Option<DropdownKind>,
     pub context_menu: Option<ContextMenuState>,
@@ -384,8 +388,11 @@ pub struct OripixView {
     toast_seq: u64,
 
     // Updater
+    #[cfg(not(feature = "offline"))]
     pub update_state: UpdateUiState,
+    #[cfg(not(feature = "offline"))]
     pub update_available: Option<UpdateInfo>,
+    #[cfg(not(feature = "offline"))]
     pub update_busy: bool,
 }
 
@@ -559,6 +566,7 @@ impl OripixView {
             slider_bounds,
             is_dialog_open: false,
             settings_modal_open: false,
+            #[cfg(not(feature = "offline"))]
             update_modal_open: false,
             active_dropdown: None,
             context_menu: None,
@@ -567,8 +575,11 @@ impl OripixView {
             sendto_registered,
             toast: None,
             toast_seq: 0,
+            #[cfg(not(feature = "offline"))]
             update_state: UpdateUiState::Idle,
+            #[cfg(not(feature = "offline"))]
             update_available: None,
+            #[cfg(not(feature = "offline"))]
             update_busy: false,
         };
 
@@ -579,6 +590,7 @@ impl OripixView {
         }
 
         // Auto update check with 24h cooldown
+        #[cfg(not(feature = "offline"))]
         if updater::should_auto_check(
             view.settings.auto_check_updates,
             view.settings.last_update_check_epoch,
@@ -595,21 +607,33 @@ impl OripixView {
     }
 
     pub fn is_modal_blocking(&self) -> bool {
+        #[cfg(not(feature = "offline"))]
+        let update_open = self.update_modal_open;
+        #[cfg(feature = "offline")]
+        let update_open = false;
+
         self.is_dialog_open
             || self.settings_modal_open
-            || self.update_modal_open
+            || update_open
             || self.confirm_modal.is_some()
             || self.palette.open
     }
 
     pub fn is_update_in_progress(&self) -> bool {
-        matches!(
-            self.update_state,
-            UpdateUiState::Downloading { .. }
-                | UpdateUiState::Verifying
-                | UpdateUiState::Replacing
-                | UpdateUiState::Launching
-        )
+        #[cfg(not(feature = "offline"))]
+        {
+            matches!(
+                self.update_state,
+                UpdateUiState::Downloading { .. }
+                    | UpdateUiState::Verifying
+                    | UpdateUiState::Replacing
+                    | UpdateUiState::Launching
+            )
+        }
+        #[cfg(feature = "offline")]
+        {
+            false
+        }
     }
 
     pub fn shutdown_and_save(&mut self, w: f64, h: f64, maximized: bool) {
@@ -753,7 +777,10 @@ impl OripixView {
         self.context_menu = None;
         self.confirm_modal = None;
         self.settings_modal_open = false;
-        self.update_modal_open = false;
+        #[cfg(not(feature = "offline"))]
+        {
+            self.update_modal_open = false;
+        }
         self.sendto_registered = sendto::is_registered();
         self.palette.open(window, cx);
         cx.notify();
@@ -917,6 +944,7 @@ impl OripixView {
                 keywords: "sendto explorer shell context menu shortcut 送る 登録 解除".into(),
                 enabled: true,
             },
+            #[cfg(not(feature = "offline"))]
             PaletteItem {
                 action: PaletteAction::CheckUpdates,
                 title: loc.get("palette.cmd.check_updates").to_string(),
@@ -1016,6 +1044,7 @@ impl OripixView {
                 cx.notify();
             }
             PaletteAction::ToggleSendTo => self.toggle_sendto(cx),
+            #[cfg(not(feature = "offline"))]
             PaletteAction::CheckUpdates => self.open_update_modal(true, cx),
             PaletteAction::OpenSettings => {
                 self.sendto_registered = sendto::is_registered();
@@ -2403,6 +2432,7 @@ impl OripixView {
     // Self-Updater Flow (WinHTTP + BCrypt SHA-256)
     // ========================================================================
 
+    #[cfg(not(feature = "offline"))]
     pub fn open_update_modal(&mut self, check_now: bool, cx: &mut Context<Self>) {
         self.active_dropdown = None;
         self.context_menu = None;
@@ -2420,6 +2450,7 @@ impl OripixView {
         cx.notify();
     }
 
+    #[cfg(not(feature = "offline"))]
     pub fn close_update_modal(&mut self, cx: &mut Context<Self>) {
         if self.is_update_in_progress() {
             return;
@@ -2428,6 +2459,7 @@ impl OripixView {
         cx.notify();
     }
 
+    #[cfg(not(feature = "offline"))]
     pub fn start_update_check(&mut self, manual: bool, cx: &mut Context<Self>) {
         if self.update_busy || self.is_update_in_progress() {
             return;
@@ -2495,6 +2527,7 @@ impl OripixView {
         .detach();
     }
 
+    #[cfg(not(feature = "offline"))]
     pub fn start_self_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_running || self.is_update_in_progress() {
             return;
@@ -2680,6 +2713,7 @@ impl OripixView {
             cx.notify();
             return;
         }
+        #[cfg(not(feature = "offline"))]
         if self.update_modal_open {
             self.close_update_modal(cx);
             return;
@@ -2952,15 +2986,72 @@ impl OripixView {
         let t = self.theme;
         let loc = self.loc();
         let preset_name = loc.get(&format!("{}.name", self.settings.preset.definition().loc_prefix)).to_string();
-        let has_update = self.update_available.is_some();
-        let is_checking = self.update_busy && matches!(self.update_state, UpdateUiState::Checking);
-        let update_tooltip: SharedString = if is_checking {
-            loc.get("update.checking").to_string().into()
-        } else if let Some(info) = self.update_available.as_ref() {
-            loc.fmt1("update.badge_tooltip", &info.version).into()
-        } else {
-            loc.get("update.check_now_button").to_string().into()
+        #[cfg(not(feature = "offline"))]
+        let update_btn = {
+            let has_update = self.update_available.is_some();
+            let is_checking =
+                self.update_busy && matches!(self.update_state, UpdateUiState::Checking);
+            let update_tooltip: SharedString = if is_checking {
+                loc.get("update.checking").to_string().into()
+            } else if let Some(info) = self.update_available.as_ref() {
+                loc.fmt1("update.badge_tooltip", &info.version).into()
+            } else {
+                loc.get("update.check_now_button").to_string().into()
+            };
+            Some(
+                div()
+                    .id("btn-update-toolbar")
+                    .relative()
+                    .flex_shrink_0()
+                    .w(px(30.0))
+                    .h(px(28.0))
+                    .rounded(px(6.0))
+                    .bg(if has_update { t.success_bg } else { t.card_bg })
+                    .border_1()
+                    .border_color(if has_update {
+                        t.success_border
+                    } else {
+                        t.border
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor(CursorStyle::PointingHand)
+                    .hover(move |s| s.bg(t.card_hover).border_color(t.accent))
+                    .tooltip(move |_, cx| SimpleTooltip::build(update_tooltip.clone(), t, cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let should_check = this.update_available.is_none();
+                        this.open_update_modal(should_check, cx);
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(if has_update {
+                                t.success
+                            } else if is_checking {
+                                t.text_muted
+                            } else {
+                                t.text_primary
+                            })
+                            .child("↻"),
+                    )
+                    .when(has_update, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .top(px(2.0))
+                                .right(px(2.0))
+                                .w(px(7.0))
+                                .h(px(7.0))
+                                .rounded(px(999.0))
+                                .bg(t.success),
+                        )
+                    }),
+            )
         };
+        #[cfg(feature = "offline")]
+        let update_btn: Option<gpui::Stateful<gpui::Div>> = None;
 
         let theme_icon = if t.is_dark { "☀" } else { "🌙" };
         let theme_tip: SharedString = loc.resolved.theme_label(!t.is_dark).into();
@@ -3072,53 +3163,7 @@ impl OripixView {
                                     .child(">_"),
                             ),
                     )
-                    .child(
-                        div()
-                            .id("btn-update-toolbar")
-                            .relative()
-                            .flex_shrink_0()
-                            .w(px(30.0))
-                            .h(px(28.0))
-                            .rounded(px(6.0))
-                            .bg(if has_update { t.success_bg } else { t.card_bg })
-                            .border_1()
-                            .border_color(if has_update { t.success_border } else { t.border })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor(CursorStyle::PointingHand)
-                            .hover(move |s| s.bg(t.card_hover).border_color(t.accent))
-                            .tooltip(move |_, cx| SimpleTooltip::build(update_tooltip.clone(), t, cx))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let should_check = this.update_available.is_none();
-                                this.open_update_modal(should_check, cx);
-                            }))
-                            .child(
-                                div()
-                                    .text_size(px(14.0))
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(if has_update {
-                                        t.success
-                                    } else if is_checking {
-                                        t.text_muted
-                                    } else {
-                                        t.text_primary
-                                    })
-                                    .child("↻"),
-                            )
-                            .when(has_update, |el| {
-                                el.child(
-                                    div()
-                                        .absolute()
-                                        .top(px(2.0))
-                                        .right(px(2.0))
-                                        .w(px(7.0))
-                                        .h(px(7.0))
-                                        .rounded(px(999.0))
-                                        .bg(t.success),
-                                )
-                            }),
-                    )
+                    .children(update_btn)
                     .child(
                         div()
                             .id("btn-theme-toggle")
@@ -4596,7 +4641,16 @@ impl Render for OripixView {
             .child(self.render_bottom_bar(cx))
             // Top-level .occlude() Overlays
             .children(self.render_settings_modal(cx))
-            .children(self.render_update_modal(cx))
+            .children({
+                #[cfg(not(feature = "offline"))]
+                {
+                    self.render_update_modal(cx)
+                }
+                #[cfg(feature = "offline")]
+                {
+                    Option::<gpui::Stateful<gpui::Div>>::None
+                }
+            })
             .children(self.render_confirm_modal(cx))
             .children(self.render_dropdown_overlay(cx))
             .children(self.render_context_menu_overlay(vp, cx))

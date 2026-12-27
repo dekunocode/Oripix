@@ -7,6 +7,7 @@ mod sample_image;
 mod sendto;
 mod settings;
 mod ui;
+#[cfg(not(feature = "offline"))]
 mod updater;
 mod win32;
 
@@ -34,6 +35,7 @@ pub(crate) fn capture_window_size(window: &Window) -> (f64, f64, bool) {
 }
 
 fn main() {
+    #[cfg(not(feature = "offline"))]
     updater::cleanup_old_binary();
 
     let cli_paths: Vec<PathBuf> = std::env::args_os()

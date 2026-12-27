@@ -4,10 +4,18 @@ use crate::engine;
 use crate::i18n::AppLanguage;
 use crate::presets::PresetKind;
 use crate::settings::save_settings;
+#[cfg(not(feature = "offline"))]
 use crate::ui::app_view::{ConfirmAction, DropdownKind, OripixView, UpdateUiState, toolbar_btn};
+#[cfg(feature = "offline")]
+use crate::ui::app_view::{ConfirmAction, DropdownKind, OripixView, toolbar_btn};
+#[cfg(not(feature = "offline"))]
 use crate::ui::settings_panel::checkbox_row;
 use crate::ui::theme::{Theme, ThemeMode};
+#[cfg(not(feature = "offline"))]
 use crate::updater::{self, CURRENT_VERSION};
+
+#[cfg(feature = "offline")]
+const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 impl OripixView {
     /// Settings modal (Language 6-lang + Auto, Theme Dark/Light, Parallelism, Updates, Engine ABI).
@@ -27,6 +35,7 @@ impl OripixView {
             .unwrap_or_default();
         let abi_badge = loc.fmt1("toolbar.engine_badge", &engine::abi_version().to_string());
 
+        #[cfg(not(feature = "offline"))]
         let update_status_line: Option<String> = match &self.update_state {
             UpdateUiState::Checking => Some(loc.get("update.checking").to_string()),
             UpdateUiState::UpToDate => Some(loc.fmt1("update.up_to_date", CURRENT_VERSION)),
@@ -36,6 +45,66 @@ impl OripixView {
             UpdateUiState::Error(e) => Some(e.clone()),
             _ => None,
         };
+
+        #[cfg(not(feature = "offline"))]
+        let updates_section = vec![
+            div().w_full().h(px(1.0)).bg(t.border).into_any_element(),
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(7.0))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.text_primary)
+                        .child(loc.get("update.section_title").to_string()),
+                )
+                .child(checkbox_row(
+                    "chk-settings-auto-update",
+                    loc.get("update.auto_check_checkbox"),
+                    self.settings.auto_check_updates,
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.settings.auto_check_updates = !this.settings.auto_check_updates;
+                        save_settings(&this.settings);
+                        cx.notify();
+                    }),
+                ))
+                .child(
+                    div()
+                        .id("btn-settings-check-update")
+                        .w_full()
+                        .py(px(6.0))
+                        .rounded(px(6.0))
+                        .bg(t.bar_bg)
+                        .border_1()
+                        .border_color(t.border)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(12.0))
+                        .text_color(t.text_primary)
+                        .cursor(CursorStyle::PointingHand)
+                        .hover(move |s| s.bg(t.card_hover).border_color(t.accent))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_update_modal(true, cx);
+                        }))
+                        .child(loc.get("update.check_now_button").to_string()),
+                )
+                .when_some(update_status_line, |el, s| {
+                    el.child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(t.text_secondary)
+                            .child(s),
+                    )
+                })
+                .into_any_element(),
+        ];
+        #[cfg(feature = "offline")]
+        let updates_section: Vec<gpui::AnyElement> = Vec::new();
 
         Some(
             div()
@@ -277,63 +346,7 @@ impl OripixView {
                                     )
                                 }),
                         )
-                        .child(div().w_full().h(px(1.0)).bg(t.border))
-                        // Updates section
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .flex_col()
-                                .gap(px(7.0))
-                                .child(
-                                    div()
-                                        .text_size(px(12.0))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(t.text_primary)
-                                        .child(loc.get("update.section_title").to_string()),
-                                )
-                                .child(checkbox_row(
-                                    "chk-settings-auto-update",
-                                    loc.get("update.auto_check_checkbox"),
-                                    self.settings.auto_check_updates,
-                                    t,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.settings.auto_check_updates =
-                                            !this.settings.auto_check_updates;
-                                        save_settings(&this.settings);
-                                        cx.notify();
-                                    }),
-                                ))
-                                .child(
-                                    div()
-                                        .id("btn-settings-check-update")
-                                        .w_full()
-                                        .py(px(6.0))
-                                        .rounded(px(6.0))
-                                        .bg(t.bar_bg)
-                                        .border_1()
-                                        .border_color(t.border)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_size(px(12.0))
-                                        .text_color(t.text_primary)
-                                        .cursor(CursorStyle::PointingHand)
-                                        .hover(move |s| s.bg(t.card_hover).border_color(t.accent))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.open_update_modal(true, cx);
-                                        }))
-                                        .child(loc.get("update.check_now_button").to_string()),
-                                )
-                                .when_some(update_status_line, |el, s| {
-                                    el.child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .text_color(t.text_secondary)
-                                            .child(s),
-                                    )
-                                }),
-                        )
+                        .children(updates_section)
                         .child(div().w_full().h(px(1.0)).bg(t.border))
                         .child(
                             div()
@@ -346,6 +359,7 @@ impl OripixView {
     }
 
     /// Update modal with `.occlude()`, SHA-256 verification info, release notes, progress bar, and busy guard.
+    #[cfg(not(feature = "offline"))]
     pub fn render_update_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if !self.update_modal_open {
             return None;
@@ -1352,6 +1366,7 @@ fn ctx_item(
         .child(text)
 }
 
+#[cfg(not(feature = "offline"))]
 fn summarize_release_notes(notes: &str) -> Option<String> {
     let lines: Vec<&str> = notes
         .lines()
